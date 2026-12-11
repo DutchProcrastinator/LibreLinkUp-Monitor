@@ -294,8 +294,10 @@ def render_dashboard_html(
         latest_time_str = latest_reading.timestamp.strftime("%H:%M")
         if latest_reading.mmol < 3.9:
             latest_color = "var(--red)"
+        elif latest_reading.mmol > 13.9:
+            latest_color = "#f97316"
         elif latest_reading.mmol > 10.0:
-            latest_color = "var(--amber)"
+            latest_color = "#eab308"
         else:
             latest_color = "var(--green)"
     else:
