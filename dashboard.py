@@ -31,6 +31,18 @@ class GlucoseReading:
     trend: int | None = None
 
 
+@dataclass(frozen=True)
+class EventMarker:
+    """Meal (type 5) or Note (type 6) event from glucose.jsonl."""
+
+    timestamp: datetime
+    record_type: int  # 5 = meal, 6 = note
+    notes: str = ""
+    carbs_grams: float | None = None
+    carbs_servings: float | None = None
+    non_numeric_food: bool = False
+
+
 def resolve_glucose_file(explicit_path: Path | None = None) -> tuple[Path | None, str]:
     """Locate the glucose data file without mutating the source in Documents."""
     if explicit_path is not None:
@@ -97,9 +109,28 @@ def _parse_mmol(record: dict[str, Any]) -> float | None:
     return round(val, 2)
 
 
-def parse_glucose_jsonl(path: Path) -> list[GlucoseReading]:
-    """Read a JSONL file read-only and return sorted GlucoseReading items."""
+def _dedup_key(record: dict[str, Any], rec_type: int | None) -> tuple[Any, ...]:
+    """Build deduplication key: (ts[:16], type) for glucose, (ts[:16], type, notes) for meals/notes."""
+    raw_ts = str(
+        record.get("timestamp")
+        or record.get("Timestamp")
+        or record.get("factory_timestamp")
+        or record.get("FactoryTimestamp")
+        or ""
+    ).strip()
+    ts_min = raw_ts[:16]
+    if rec_type in (5, 6):
+        notes = str(record.get("notes") or "").strip()
+        return (ts_min, rec_type, notes)
+    return (ts_min, rec_type)
+
+
+def parse_glucose_jsonl(path: Path) -> tuple[list[GlucoseReading], list[EventMarker]]:
+    """Read a JSONL file read-only and return sorted GlucoseReading and EventMarker lists."""
     readings: list[GlucoseReading] = []
+    events: list[EventMarker] = []
+    seen: set[tuple[Any, ...]] = set()
+
     with path.open("r", encoding="utf-8") as handle:
         for line in handle:
             text = line.strip()
@@ -111,15 +142,47 @@ def parse_glucose_jsonl(path: Path) -> list[GlucoseReading]:
                 continue
             if not isinstance(record, dict):
                 continue
+
             ts = _parse_timestamp(record)
-            mmol = _parse_mmol(record)
-            if ts is None or mmol is None:
+            if ts is None:
                 continue
-            trend = record.get("TrendArrow") or record.get("trend")
-            readings.append(GlucoseReading(timestamp=ts, mmol=mmol, trend=trend))
+
+            rec_type = record.get("type")
+            key = _dedup_key(record, rec_type)
+            if key in seen:
+                continue
+
+            if rec_type in (0, 1) or (rec_type is None and ("value" in record or "Value" in record or "ValueInMgPerDl" in record or "glucose" in record)):
+                mmol = _parse_mmol(record)
+                if mmol is None:
+                    continue
+                seen.add(key)
+                trend = record.get("TrendArrow") or record.get("trend")
+                readings.append(GlucoseReading(timestamp=ts, mmol=mmol, trend=trend))
+            elif rec_type == 5:
+                seen.add(key)
+                carbs_g = record.get("carbs_grams")
+                carbs_s = record.get("carbs_servings")
+                events.append(
+                    EventMarker(
+                        timestamp=ts,
+                        record_type=5,
+                        notes=str(record.get("notes") or "").strip(),
+                        carbs_grams=float(carbs_g) if carbs_g is not None else None,
+                        carbs_servings=float(carbs_s) if carbs_s is not None else None,
+                        non_numeric_food=bool(record.get("non_numeric_food", False)),
+                    )
+                )
+            elif rec_type == 6:
+                notes = str(record.get("notes") or "").strip()
+                if not notes:
+                    continue
+                seen.add(key)
+                events.append(EventMarker(timestamp=ts, record_type=6, notes=notes))
 
     readings.sort(key=lambda r: r.timestamp)
-    return readings
+    events.sort(key=lambda e: e.timestamp)
+    return readings, events
 
 
 def generate_demo_readings(hours: int = 48) -> list[GlucoseReading]:
@@ -187,6 +250,7 @@ def render_dashboard_html(
     readings: list[GlucoseReading],
     stats: dict[str, Any],
     source_label: str,
+    events: list[EventMarker] | None = None,
 ) -> str:
     """Render a self-contained interactive HTML dashboard using Chart.js."""
     points = [
@@ -198,7 +262,20 @@ def render_dashboard_html(
         }
         for r in readings
     ]
-    payload = json.dumps({"points": points, "stats": stats, "source": source_label})
+    event_items = [
+        {
+            "t": e.timestamp.isoformat(),
+            "type": e.record_type,
+            "notes": e.notes,
+            "carbs_grams": e.carbs_grams,
+            "carbs_servings": e.carbs_servings,
+            "non_numeric_food": e.non_numeric_food,
+        }
+        for e in (events or [])
+    ]
+    payload = json.dumps(
+        {"points": points, "events": event_items, "stats": stats, "source": source_label}
+    )
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -415,24 +492,95 @@ def render_dashboard_html(
       const labels = pts.map(p => new Date(p.t).toLocaleString([], {{ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }}));
       const values = pts.map(p => p.y);
 
+      const minTs = pts.length ? new Date(pts[0].t).getTime() : 0;
+      const maxTs = pts.length ? new Date(pts[pts.length - 1].t).getTime() : 0;
+      const mealPoints = new Array(pts.length).fill(null);
+      const notePoints = new Array(pts.length).fill(null);
+      const mealMeta = new Array(pts.length).fill(null);
+      const noteMeta = new Array(pts.length).fill(null);
+
+      function nearestIndex(tsMs) {{
+        let bestIdx = 0;
+        let bestDiff = Infinity;
+        for (let i = 0; i < pts.length; i++) {{
+          const diff = Math.abs(new Date(pts[i].t).getTime() - tsMs);
+          if (diff < bestDiff) {{ bestDiff = diff; bestIdx = i; }}
+        }}
+        return bestIdx;
+      }}
+
+      (DATA.events || []).forEach(ev => {{
+        const evMs = new Date(ev.t).getTime();
+        if (pts.length === 0 || evMs < minTs - 3600000 || evMs > maxTs + 3600000) return;
+        const idx = nearestIndex(evMs);
+        if (ev.type === 5) {{
+          mealPoints[idx] = pts[idx].y;
+          mealMeta[idx] = ev;
+        }} else if (ev.type === 6) {{
+          notePoints[idx] = pts[idx].y;
+          noteMeta[idx] = ev;
+        }}
+      }});
+
       if (glucoseChart) glucoseChart.destroy();
       glucoseChart = new Chart(document.getElementById('glucoseChart'), {{
         type: 'line',
         data: {{
           labels,
-          datasets: [{{
-            label: 'Glucose (mmol/L)',
-            data: values,
-            borderColor: '#38bdf8',
-            backgroundColor: 'rgba(56, 189, 248, 0.15)',
-            borderWidth: 2,
-            pointRadius: 1.5,
-            tension: 0.25,
-          }}]
+          datasets: [
+            {{
+              label: 'Glucose (mmol/L)',
+              data: values,
+              borderColor: '#38bdf8',
+              backgroundColor: 'rgba(56, 189, 248, 0.15)',
+              borderWidth: 2,
+              pointRadius: 1.5,
+              tension: 0.25,
+            }},
+            {{
+              label: 'Meal',
+              data: mealPoints,
+              showLine: false,
+              pointStyle: 'triangle',
+              pointRadius: 7,
+              pointHoverRadius: 9,
+              backgroundColor: '#f59e0b',
+              borderColor: '#fef3c7',
+              borderWidth: 1.5,
+            }},
+            {{
+              label: 'Note',
+              data: notePoints,
+              showLine: false,
+              pointStyle: 'rectRot',
+              pointRadius: 6,
+              pointHoverRadius: 8,
+              backgroundColor: '#a78bfa',
+              borderColor: '#ede9fe',
+              borderWidth: 1.5,
+            }}
+          ]
         }},
         options: {{
           responsive: true,
-          plugins: {{ legend: {{ display: false }} }},
+          plugins: {{
+            legend: {{ labels: {{ color: '#94a3b8' }} }},
+            tooltip: {{
+              callbacks: {{
+                afterLabel: (ctx) => {{
+                  if (ctx.datasetIndex === 1 && mealMeta[ctx.dataIndex]) {{
+                    const m = mealMeta[ctx.dataIndex];
+                    const carbs = m.carbs_grams != null ? `${{m.carbs_grams}}g carbs` : (m.non_numeric_food ? 'non-numeric food' : '');
+                    return [carbs, m.notes].filter(Boolean).join(' — ');
+                  }}
+                  if (ctx.datasetIndex === 2 && noteMeta[ctx.dataIndex]) {{
+                    return noteMeta[ctx.dataIndex].notes;
+                  }}
+                  return '';
+                }}
+              }}
+            }}
+          }},
           scales: {{
             x: {{ ticks: {{ color: '#94a3b8', maxTicksLimit: 10 }}, grid: {{ color: '#1e293b' }} }},
             y: {{ min: 2, suggestedMax: 14, ticks: {{ color: '#94a3b8' }}, grid: {{ color: '#334155' }} }}
@@ -497,15 +645,22 @@ def main() -> None:
 
     if args.demo:
         readings = generate_demo_readings()
+        events: list[EventMarker] = []
         source_label = "demo (forced)"
     else:
         path, source_label = resolve_glucose_file(args.input)
-        readings = parse_glucose_jsonl(path) if path else generate_demo_readings()
+        if path:
+            readings, events = parse_glucose_jsonl(path)
+        else:
+            readings = generate_demo_readings()
+            events = []
 
     stats = compute_stats(readings)
-    html = render_dashboard_html(readings, stats, source_label)
+    html = render_dashboard_html(readings, stats, source_label, events=events)
     args.output.write_text(html, encoding="utf-8")
-    print(f"Generated {args.output} ({stats['count']} readings, source: {source_label})")
+    print(
+        f"Generated {args.output} ({stats['count']} readings, {len(events)} events, source: {source_label})"
+    )
     print(
         f"TIR: {stats['tir_in_pct']}% | Avg: {stats['avg_mmol']} mmol/L | "
         f"GMI: {stats['gmi_pct']}% | CV: {stats['cv_pct']}%"
