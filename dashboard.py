@@ -707,14 +707,18 @@ def render_dashboard_html(
 
       const postMealHighlightPlugin = {{
         id: 'postMealHighlight',
-        beforeDatasetsDraw(chart) {{
+        afterDatasetsDraw(chart) {{
           if (!mealWindows.length) return;
           const {{ ctx, chartArea, scales: {{ x }} }} = chart;
           if (!chartArea || !x) return;
+          const mealMetaDs = chart.getDatasetMeta(1);
           ctx.save();
           mealWindows.forEach(w => {{
-            const x1 = x.getPixelForValue(w.startIdx);
-            const x2 = x.getPixelForValue(w.endIdx);
+            const pt1 = mealMetaDs && mealMetaDs.data && mealMetaDs.data[w.startIdx];
+            const pt2 = mealMetaDs && mealMetaDs.data && mealMetaDs.data[w.endIdx];
+            const x1 = pt1 ? pt1.x : x.getPixelForValue(w.startIdx);
+            const x2 = pt2 ? pt2.x : x.getPixelForValue(w.endIdx);
+            if (!Number.isFinite(x1) || !Number.isFinite(x2)) return;
             const width = Math.max(8, x2 - x1);
             ctx.fillStyle = 'rgba(245, 158, 11, 0.22)';
             ctx.fillRect(x1, chartArea.top, width, chartArea.bottom - chartArea.top);
