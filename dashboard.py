@@ -414,9 +414,11 @@ def render_dashboard_html(
     </div>
 
     <div class="controls">
-      <button class="active" data-range="all">All Data</button>
-      <button data-range="24h">Last 24h</button>
+      <button class="active" data-range="24h">Last 24h</button>
       <button data-range="7d">Last 7d</button>
+      <button data-range="1m">Last 1m</button>
+      <button data-range="1y">Last 1y</button>
+      <button data-range="all">All Data</button>
     </div>
 
     <div class="grid">
@@ -480,10 +482,13 @@ def render_dashboard_html(
     let glucoseChart = null;
     let overlayChart = null;
 
+    const RANGE_HOURS = {{ '24h': 24, '7d': 24 * 7, '1m': 24 * 30, '1y': 24 * 365 }};
+
     function filterPoints(range) {{
       if (range === 'all' || DATA.points.length === 0) return DATA.points;
+      const hours = RANGE_HOURS[range];
+      if (!hours) return DATA.points;
       const lastTs = new Date(DATA.points[DATA.points.length - 1].t).getTime();
-      const hours = range === '24h' ? 24 : 168;
       const cutoff = lastTs - hours * 3600 * 1000;
       return DATA.points.filter(p => new Date(p.t).getTime() >= cutoff);
     }}
@@ -694,7 +699,7 @@ def render_dashboard_html(
     updateStatusBar();
     setInterval(updateStatusBar, 1000);
 
-    renderCharts('all');
+    renderCharts('24h');
   </script>
 </body>
 </html>
