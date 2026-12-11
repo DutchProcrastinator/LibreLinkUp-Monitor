@@ -4,10 +4,15 @@
 from __future__ import annotations
 
 import argparse
+import functools
+import http.server
 import json
+import logging
 import math
 import shutil
+import signal
 import statistics
+import threading
 import webbrowser
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -19,7 +24,12 @@ TARGET_HIGH_MMOL = 10.0
 MG_DL_PER_MMOL = 18.0182
 CACHE_PATH = Path(".cache") / "glucose_last.jsonl"
 DEFAULT_OUTPUT = Path("dashboard.html")
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 8000
+DEFAULT_INTERVAL_SECONDS = 60
 CANDIDATE_FILENAMES = ("glucose.jsonl", "glucose.json1")
+
+logger = logging.getLogger("librelinkup_monitor")
 
 
 @dataclass(frozen=True)
@@ -706,20 +716,18 @@ def render_dashboard_html(
 """
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Generate interactive LibreLinkUp glucose dashboard.")
-    parser.add_argument("--input", type=Path, default=None, help="Optional path to glucose.jsonl/json1")
-    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help="Output HTML path")
-    parser.add_argument("--demo", action="store_true", help="Force demo data")
-    parser.add_argument("--open", action="store_true", help="Open generated dashboard in browser")
-    args = parser.parse_args()
-
-    if args.demo:
+def generate_dashboard(
+    input_path: Path | None,
+    output_path: Path,
+    demo: bool = False,
+) -> dict[str, Any]:
+    """Read glucose data, compute stats, and write the HTML dashboard."""
+    if demo:
         readings = generate_demo_readings()
         events: list[EventMarker] = []
         source_label = "demo (forced)"
     else:
-        path, source_label = resolve_glucose_file(args.input)
+        path, source_label = resolve_glucose_file(input_path)
         if path:
             readings, events = parse_glucose_jsonl(path)
         else:
@@ -728,9 +736,121 @@ def main() -> None:
 
     stats = compute_stats(readings)
     html = render_dashboard_html(readings, stats, source_label, events=events)
-    args.output.write_text(html, encoding="utf-8")
+    output_path.write_text(html, encoding="utf-8")
+    return {
+        "stats": stats,
+        "events_count": len(events),
+        "source_label": source_label,
+    }
+
+
+def serve_dashboard(
+    input_path: Path | None,
+    output_path: Path,
+    demo: bool,
+    host: str,
+    port: int,
+    interval: int,
+) -> None:
+    """Continuously regenerate the dashboard and serve it over HTTP."""
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(message)s",
+    )
+    result = generate_dashboard(input_path, output_path, demo=demo)
+    stats = result["stats"]
+    logger.info(
+        "Generated %s (%s readings, %s events, source: %s) | TIR: %s%% | Avg: %s mmol/L",
+        output_path,
+        stats["count"],
+        result["events_count"],
+        result["source_label"],
+        stats["tir_in_pct"],
+        stats["avg_mmol"],
+    )
+
+    stop_event = threading.Event()
+
+    def _refresh_loop() -> None:
+        while not stop_event.wait(interval):
+            try:
+                res = generate_dashboard(input_path, output_path, demo=demo)
+                s = res["stats"]
+                logger.info(
+                    "Refreshed %s (%s readings, %s events, source: %s) | TIR: %s%% | Avg: %s mmol/L",
+                    output_path,
+                    s["count"],
+                    res["events_count"],
+                    res["source_label"],
+                    s["tir_in_pct"],
+                    s["avg_mmol"],
+                )
+            except Exception:
+                logger.exception("Failed to refresh dashboard")
+
+    serve_dir = str(output_path.resolve().parent)
+    handler = functools.partial(
+        http.server.SimpleHTTPRequestHandler,
+        directory=serve_dir,
+    )
+    server = http.server.ThreadingHTTPServer((host, port), handler)
+
+    def _handle_signal(signum: int, _frame: Any) -> None:
+        logger.info("Received signal %s, shutting down...", signum)
+        stop_event.set()
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, _handle_signal)
+
+    worker = threading.Thread(target=_refresh_loop, daemon=True)
+    worker.start()
+
+    url = f"http://{host}:{port}/{output_path.name}"
+    logger.info("Serving dashboard at %s (refreshing every %ss)", url, interval)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        logger.info("Interrupted, shutting down...")
+    finally:
+        stop_event.set()
+        server.server_close()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Generate interactive LibreLinkUp glucose dashboard.")
+    parser.add_argument("--input", type=Path, default=None, help="Optional path to glucose.jsonl/json1")
+    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help="Output HTML path")
+    parser.add_argument("--demo", action="store_true", help="Force demo data")
+    parser.add_argument("--open", action="store_true", help="Open generated dashboard in browser")
+    parser.add_argument("--serve", action="store_true", help="Run continuously and serve over HTTP")
+    parser.add_argument("--host", default=DEFAULT_HOST, help=f"HTTP bind host (default: {DEFAULT_HOST})")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"HTTP port (default: {DEFAULT_PORT})")
+    parser.add_argument(
+        "--interval",
+        type=int,
+        default=DEFAULT_INTERVAL_SECONDS,
+        help=f"Refresh interval in seconds when using --serve (default: {DEFAULT_INTERVAL_SECONDS})",
+    )
+    args = parser.parse_args()
+
+    if args.serve:
+        if args.open:
+            webbrowser.open(f"http://{args.host}:{args.port}/{args.output.name}")
+        serve_dashboard(
+            input_path=args.input,
+            output_path=args.output,
+            demo=args.demo,
+            host=args.host,
+            port=args.port,
+            interval=args.interval,
+        )
+        return
+
+    result = generate_dashboard(args.input, args.output, demo=args.demo)
+    stats = result["stats"]
     print(
-        f"Generated {args.output} ({stats['count']} readings, {len(events)} events, source: {source_label})"
+        f"Generated {args.output} ({stats['count']} readings, {result['events_count']} events, "
+        f"source: {result['source_label']})"
     )
     print(
         f"TIR: {stats['tir_in_pct']}% | Avg: {stats['avg_mmol']} mmol/L | "
