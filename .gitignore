@@ -10,9 +10,12 @@ build/
 
 # Data & Exports
 *.jsonl
+*.json1
 *.csv
 *.xlsx
 *.pdf
+.cache/
+dashboard.html
 
 # Secrets & Environment
 .env

@@ -1,0 +1,519 @@
+#!/usr/bin/env python3
+"""Generate an interactive HTML dashboard from FreeStyle Libre 2 glucose.jsonl/json1 data."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import shutil
+import statistics
+import webbrowser
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+TARGET_LOW_MMOL = 3.9
+TARGET_HIGH_MMOL = 10.0
+MG_DL_PER_MMOL = 18.0182
+CACHE_PATH = Path(".cache") / "glucose_last.jsonl"
+DEFAULT_OUTPUT = Path("dashboard.html")
+CANDIDATE_FILENAMES = ("glucose.jsonl", "glucose.json1")
+
+
+@dataclass(frozen=True)
+class GlucoseReading:
+    """Single chronological glucose measurement in mmol/L."""
+
+    timestamp: datetime
+    mmol: float
+    trend: int | None = None
+
+
+def resolve_glucose_file(explicit_path: Path | None = None) -> tuple[Path | None, str]:
+    """Locate the glucose data file without mutating the source in Documents."""
+    if explicit_path is not None:
+        if not explicit_path.exists():
+            raise FileNotFoundError(f"Input file not found: {explicit_path}")
+        return explicit_path, f"explicit ({explicit_path})"
+
+    docs_dir = Path.home() / "Documents"
+    for name in CANDIDATE_FILENAMES:
+        candidate = docs_dir / name
+        if candidate.is_file():
+            CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(candidate, CACHE_PATH)
+            return candidate, f"Documents ({candidate})"
+
+    for name in CANDIDATE_FILENAMES:
+        local = Path(name)
+        if local.is_file():
+            return local, f"local ({local})"
+
+    if CACHE_PATH.is_file():
+        return CACHE_PATH, f"cached ({CACHE_PATH})"
+
+    return None, "demo (no glucose.jsonl/json1 found)"
+
+
+def _parse_timestamp(record: dict[str, Any]) -> datetime | None:
+    """Extract and parse a timestamp from common LibreLinkUp JSONL keys."""
+    raw = (
+        record.get("Timestamp")
+        or record.get("timestamp")
+        or record.get("FactoryTimestamp")
+        or record.get("date")
+        or record.get("time")
+    )
+    if not raw or not isinstance(raw, str):
+        return None
+    cleaned = raw.strip().replace("Z", "+00:00")
+    for fmt in (None, "%m/%d/%Y %I:%M:%S %p", "%Y-%m-%d %H:%M:%S"):
+        try:
+            if fmt is None:
+                dt = datetime.fromisoformat(cleaned)
+            else:
+                dt = datetime.strptime(cleaned, fmt)
+            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+    return None
+
+
+def _parse_mmol(record: dict[str, Any]) -> float | None:
+    """Extract glucose value and normalize to mmol/L."""
+    if "ValueInMgPerDl" in record and record["ValueInMgPerDl"] is not None:
+        return round(float(record["ValueInMgPerDl"]) / MG_DL_PER_MMOL, 2)
+
+    raw_val = record.get("Value") or record.get("value") or record.get("glucose")
+    if raw_val is None:
+        return None
+    val = float(raw_val)
+    units = record.get("GlucoseUnits")
+    # LibreLinkUp uses GlucoseUnits=0 for mmol/L, 1 for mg/dL; >35 is also mg/dL.
+    if units == 1 or val > 35.0:
+        return round(val / MG_DL_PER_MMOL, 2)
+    return round(val, 2)
+
+
+def parse_glucose_jsonl(path: Path) -> list[GlucoseReading]:
+    """Read a JSONL file read-only and return sorted GlucoseReading items."""
+    readings: list[GlucoseReading] = []
+    with path.open("r", encoding="utf-8") as handle:
+        for line in handle:
+            text = line.strip()
+            if not text:
+                continue
+            try:
+                record = json.loads(text)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(record, dict):
+                continue
+            ts = _parse_timestamp(record)
+            mmol = _parse_mmol(record)
+            if ts is None or mmol is None:
+                continue
+            trend = record.get("TrendArrow") or record.get("trend")
+            readings.append(GlucoseReading(timestamp=ts, mmol=mmol, trend=trend))
+
+    readings.sort(key=lambda r: r.timestamp)
+    return readings
+
+
+def generate_demo_readings(hours: int = 48) -> list[GlucoseReading]:
+    """Generate realistic 15-minute FreeStyle Libre 2 demo readings."""
+    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    start = now - timedelta(hours=hours)
+    readings: list[GlucoseReading] = []
+    steps = hours * 4
+    for i in range(steps + 1):
+        ts = start + timedelta(minutes=15 * i)
+        hour = ts.hour + ts.minute / 60.0
+        # Simulate post-meal rises around 8:30, 13:00, 19:00
+        meal_wave = (
+            2.8 * math.exp(-((hour - 9.0) ** 2) / 2.2)
+            + 2.4 * math.exp(-((hour - 13.5) ** 2) / 2.5)
+            + 3.1 * math.exp(-((hour - 19.5) ** 2) / 2.8)
+        )
+        baseline = 5.4 + 0.5 * math.sin(i * 0.35)
+        mmol = round(max(3.2, min(13.5, baseline + meal_wave)), 2)
+        readings.append(GlucoseReading(timestamp=ts, mmol=mmol))
+    return readings
+
+
+def compute_stats(readings: list[GlucoseReading]) -> dict[str, Any]:
+    """Compute Time-in-Range, average, CV%, min/max, and GMI."""
+    if not readings:
+        return {
+            "count": 0,
+            "avg_mmol": 0.0,
+            "min_mmol": 0.0,
+            "max_mmol": 0.0,
+            "cv_pct": 0.0,
+            "gmi_pct": 0.0,
+            "tir_low_pct": 0.0,
+            "tir_in_pct": 0.0,
+            "tir_high_pct": 0.0,
+        }
+
+    values = [r.mmol for r in readings]
+    count = len(values)
+    avg = statistics.mean(values)
+    stdev = statistics.stdev(values) if count > 1 else 0.0
+    cv_pct = (stdev / avg * 100.0) if avg > 0 else 0.0
+    avg_mg_dl = avg * MG_DL_PER_MMOL
+    gmi_pct = 3.31 + 0.02392 * avg_mg_dl
+
+    low = sum(1 for v in values if v < TARGET_LOW_MMOL)
+    high = sum(1 for v in values if v > TARGET_HIGH_MMOL)
+    in_range = count - low - high
+
+    return {
+        "count": count,
+        "avg_mmol": round(avg, 2),
+        "min_mmol": round(min(values), 2),
+        "max_mmol": round(max(values), 2),
+        "cv_pct": round(cv_pct, 1),
+        "gmi_pct": round(gmi_pct, 2),
+        "tir_low_pct": round(low / count * 100.0, 1),
+        "tir_in_pct": round(in_range / count * 100.0, 1),
+        "tir_high_pct": round(high / count * 100.0, 1),
+    }
+
+
+def render_dashboard_html(
+    readings: list[GlucoseReading],
+    stats: dict[str, Any],
+    source_label: str,
+) -> str:
+    """Render a self-contained interactive HTML dashboard using Chart.js."""
+    points = [
+        {
+            "t": r.timestamp.isoformat(),
+            "y": r.mmol,
+            "hour": round(r.timestamp.hour + r.timestamp.minute / 60.0, 2),
+            "day": r.timestamp.strftime("%Y-%m-%d"),
+        }
+        for r in readings
+    ]
+    payload = json.dumps({"points": points, "stats": stats, "source": source_label})
+
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LibreLinkUp Monitor — Glucose Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <style>
+    :root {{
+      --bg: #0f172a;
+      --card: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --border: #334155;
+    }}
+    * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+    body {{
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 24px;
+      line-height: 1.5;
+    }}
+    .container {{ max-width: 1200px; margin: 0 auto; }}
+    header {{
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 24px;
+    }}
+    h1 {{ font-size: 1.5rem; font-weight: 700; }}
+    .source-badge {{
+      font-size: 0.8rem;
+      color: var(--muted);
+      background: var(--card);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 999px;
+    }}
+    .controls {{
+      display: flex;
+      gap: 8px;
+      margin-bottom: 20px;
+    }}
+    button {{
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 8px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 0.875rem;
+    }}
+    button.active {{
+      background: var(--accent);
+      color: #0f172a;
+      border-color: var(--accent);
+      font-weight: 600;
+    }}
+    .grid {{
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 14px;
+      margin-bottom: 24px;
+    }}
+    .card {{
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }}
+    .kpi-label {{ font-size: 0.78rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }}
+    .kpi-value {{ font-size: 1.6rem; font-weight: 700; margin-top: 4px; }}
+    .kpi-sub {{ font-size: 0.8rem; color: var(--muted); margin-top: 2px; }}
+    .tir-bar {{
+      display: flex;
+      height: 12px;
+      border-radius: 999px;
+      overflow: hidden;
+      margin-top: 10px;
+      background: #0f172a;
+    }}
+    .tir-low {{ background: var(--red); }}
+    .tir-in {{ background: var(--green); }}
+    .tir-high {{ background: var(--amber); }}
+    .chart-card {{
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 24px;
+    }}
+    .chart-title {{ font-size: 1rem; font-weight: 600; margin-bottom: 12px; }}
+    canvas {{ max-height: 360px; }}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>LibreLinkUp Monitor</h1>
+      <div class="source-badge">Source: {source_label}</div>
+    </header>
+
+    <div class="controls">
+      <button class="active" data-range="all">All Data</button>
+      <button data-range="24h">Last 24h</button>
+      <button data-range="7d">Last 7d</button>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <div class="kpi-label">Time in Range (3.9–10.0)</div>
+        <div class="kpi-value" style="color: var(--green)" id="kpi-tir">{stats["tir_in_pct"]}%</div>
+        <div class="tir-bar">
+          <div class="tir-low" id="bar-low" style="width: {stats["tir_low_pct"]}%"></div>
+          <div class="tir-in" id="bar-in" style="width: {stats["tir_in_pct"]}%"></div>
+          <div class="tir-high" id="bar-high" style="width: {stats["tir_high_pct"]}%"></div>
+        </div>
+        <div class="kpi-sub" id="kpi-tir-sub">Low {stats["tir_low_pct"]}% · High {stats["tir_high_pct"]}%</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Average Glucose</div>
+        <div class="kpi-value" id="kpi-avg">{stats["avg_mmol"]} mmol/L</div>
+        <div class="kpi-sub" id="kpi-count">{stats["count"]} readings</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Est. GMI (HbA1c)</div>
+        <div class="kpi-value" id="kpi-gmi">{stats["gmi_pct"]}%</div>
+        <div class="kpi-sub">3.31 + 0.02392 × mg/dL</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Variability (CV%)</div>
+        <div class="kpi-value" id="kpi-cv">{stats["cv_pct"]}%</div>
+        <div class="kpi-sub" id="kpi-minmax">Min {stats["min_mmol"]} · Max {stats["max_mmol"]}</div>
+      </div>
+    </div>
+
+    <div class="chart-card">
+      <div class="chart-title">Glucose Curve (mmol/L) with Target Band (3.9–10.0)</div>
+      <canvas id="glucoseChart"></canvas>
+    </div>
+
+    <div class="chart-card">
+      <div class="chart-title">24-Hour Overlay</div>
+      <canvas id="overlayChart"></canvas>
+    </div>
+  </div>
+
+  <script>
+    const DATA = {payload};
+    const TARGET_LOW = {TARGET_LOW_MMOL};
+    const TARGET_HIGH = {TARGET_HIGH_MMOL};
+
+    const targetBandPlugin = {{
+      id: 'targetBand',
+      beforeDatasetsDraw(chart) {{
+        const {{ ctx, chartArea, scales }} = chart;
+        if (!chartArea || !scales.y) return;
+        const yTop = scales.y.getPixelForValue(TARGET_HIGH);
+        const yBottom = scales.y.getPixelForValue(TARGET_LOW);
+        ctx.save();
+        ctx.fillStyle = 'rgba(34, 197, 94, 0.12)';
+        ctx.fillRect(chartArea.left, yTop, chartArea.right - chartArea.left, yBottom - yTop);
+        ctx.restore();
+      }}
+    }};
+
+    let glucoseChart = null;
+    let overlayChart = null;
+
+    function filterPoints(range) {{
+      if (range === 'all' || DATA.points.length === 0) return DATA.points;
+      const lastTs = new Date(DATA.points[DATA.points.length - 1].t).getTime();
+      const hours = range === '24h' ? 24 : 168;
+      const cutoff = lastTs - hours * 3600 * 1000;
+      return DATA.points.filter(p => new Date(p.t).getTime() >= cutoff);
+    }}
+
+    function updateKPIs(pts) {{
+      if (pts.length === 0) return;
+      const vals = pts.map(p => p.y);
+      const n = vals.length;
+      const avg = vals.reduce((a, b) => a + b, 0) / n;
+      const variance = n > 1 ? vals.reduce((a, b) => a + (b - avg) ** 2, 0) / (n - 1) : 0;
+      const cv = avg > 0 ? (Math.sqrt(variance) / avg) * 100 : 0;
+      const gmi = 3.31 + 0.02392 * (avg * {MG_DL_PER_MMOL});
+      const low = vals.filter(v => v < TARGET_LOW).length / n * 100;
+      const high = vals.filter(v => v > TARGET_HIGH).length / n * 100;
+      const inRange = 100 - low - high;
+
+      document.getElementById('kpi-tir').textContent = `${{inRange.toFixed(1)}}%`;
+      document.getElementById('bar-low').style.width = `${{low.toFixed(1)}}%`;
+      document.getElementById('bar-in').style.width = `${{inRange.toFixed(1)}}%`;
+      document.getElementById('bar-high').style.width = `${{high.toFixed(1)}}%`;
+      document.getElementById('kpi-tir-sub').textContent = `Low ${{low.toFixed(1)}}% · High ${{high.toFixed(1)}}%`;
+      document.getElementById('kpi-avg').textContent = `${{avg.toFixed(2)}} mmol/L`;
+      document.getElementById('kpi-count').textContent = `${{n}} readings`;
+      document.getElementById('kpi-gmi').textContent = `${{gmi.toFixed(2)}}%`;
+      document.getElementById('kpi-cv').textContent = `${{cv.toFixed(1)}}%`;
+      document.getElementById('kpi-minmax').textContent = `Min ${{Math.min(...vals).toFixed(2)}} · Max ${{Math.max(...vals).toFixed(2)}}`;
+    }}
+
+    function renderCharts(range) {{
+      const pts = filterPoints(range);
+      updateKPIs(pts);
+
+      const labels = pts.map(p => new Date(p.t).toLocaleString([], {{ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }}));
+      const values = pts.map(p => p.y);
+
+      if (glucoseChart) glucoseChart.destroy();
+      glucoseChart = new Chart(document.getElementById('glucoseChart'), {{
+        type: 'line',
+        data: {{
+          labels,
+          datasets: [{{
+            label: 'Glucose (mmol/L)',
+            data: values,
+            borderColor: '#38bdf8',
+            backgroundColor: 'rgba(56, 189, 248, 0.15)',
+            borderWidth: 2,
+            pointRadius: 1.5,
+            tension: 0.25,
+          }}]
+        }},
+        options: {{
+          responsive: true,
+          plugins: {{ legend: {{ display: false }} }},
+          scales: {{
+            x: {{ ticks: {{ color: '#94a3b8', maxTicksLimit: 10 }}, grid: {{ color: '#1e293b' }} }},
+            y: {{ min: 2, suggestedMax: 14, ticks: {{ color: '#94a3b8' }}, grid: {{ color: '#334155' }} }}
+          }}
+        }},
+        plugins: [targetBandPlugin]
+      }});
+
+      const byDay = {{}};
+      pts.forEach(p => {{
+        if (!byDay[p.day]) byDay[p.day] = [];
+        byDay[p.day].push({{ x: p.hour, y: p.y }});
+      }});
+      const palette = ['#38bdf8', '#a78bfa', '#34d399', '#fbbf24', '#f472b6', '#60a5fa'];
+      const overlayDatasets = Object.entries(byDay).map(([day, data], idx) => ({{
+        label: day,
+        data,
+        borderColor: palette[idx % palette.length],
+        borderWidth: 1.8,
+        pointRadius: 0,
+        tension: 0.25,
+      }}));
+
+      if (overlayChart) overlayChart.destroy();
+      overlayChart = new Chart(document.getElementById('overlayChart'), {{
+        type: 'line',
+        data: {{ datasets: overlayDatasets }},
+        options: {{
+          responsive: true,
+          plugins: {{ legend: {{ labels: {{ color: '#94a3b8' }} }} }},
+          scales: {{
+            x: {{ type: 'linear', min: 0, max: 24, title: {{ display: true, text: 'Hour of Day', color: '#94a3b8' }}, ticks: {{ color: '#94a3b8' }}, grid: {{ color: '#334155' }} }},
+            y: {{ min: 2, suggestedMax: 14, ticks: {{ color: '#94a3b8' }}, grid: {{ color: '#334155' }} }}
+          }}
+        }},
+        plugins: [targetBandPlugin]
+      }});
+    }}
+
+    document.querySelectorAll('.controls button').forEach(btn => {{
+      btn.addEventListener('click', () => {{
+        document.querySelectorAll('.controls button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        renderCharts(btn.dataset.range);
+      }});
+    }});
+
+    renderCharts('all');
+  </script>
+</body>
+</html>
+"""
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Generate interactive LibreLinkUp glucose dashboard.")
+    parser.add_argument("--input", type=Path, default=None, help="Optional path to glucose.jsonl/json1")
+    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help="Output HTML path")
+    parser.add_argument("--demo", action="store_true", help="Force demo data")
+    parser.add_argument("--open", action="store_true", help="Open generated dashboard in browser")
+    args = parser.parse_args()
+
+    if args.demo:
+        readings = generate_demo_readings()
+        source_label = "demo (forced)"
+    else:
+        path, source_label = resolve_glucose_file(args.input)
+        readings = parse_glucose_jsonl(path) if path else generate_demo_readings()
+
+    stats = compute_stats(readings)
+    html = render_dashboard_html(readings, stats, source_label)
+    args.output.write_text(html, encoding="utf-8")
+    print(f"Generated {args.output} ({stats['count']} readings, source: {source_label})")
+    print(
+        f"TIR: {stats['tir_in_pct']}% | Avg: {stats['avg_mmol']} mmol/L | "
+        f"GMI: {stats['gmi_pct']}% | CV: {stats['cv_pct']}%"
+    )
+
+    if args.open:
+        webbrowser.open(args.output.resolve().as_uri())
+
+
+if __name__ == "__main__":
+    main()
