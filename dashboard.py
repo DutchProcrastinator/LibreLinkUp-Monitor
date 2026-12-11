@@ -625,7 +625,9 @@ def render_dashboard_html(
       const high = vals.filter(v => v > TARGET_HIGH).length / n * 100;
       const inRange = 100 - low - high;
 
-      document.getElementById('kpi-tir').textContent = `${{inRange.toFixed(1)}}%`;
+      const tirEl = document.getElementById('kpi-tir');
+      tirEl.textContent = `${{inRange.toFixed(1)}}%`;
+      tirEl.style.color = inRange > 70 ? 'var(--green)' : inRange >= 50 ? '#eab308' : '#f97316';
       document.getElementById('bar-low').style.width = `${{low.toFixed(1)}}%`;
       document.getElementById('bar-in').style.width = `${{inRange.toFixed(1)}}%`;
       document.getElementById('bar-high').style.width = `${{high.toFixed(1)}}%`;
