@@ -288,6 +288,20 @@ def render_dashboard_html(
     ]
     all_timestamps = [r.timestamp for r in readings] + [e.timestamp for e in (events or [])]
     latest_ts = max(all_timestamps) if all_timestamps else None
+    latest_reading = max(readings, key=lambda r: r.timestamp) if readings else None
+    if latest_reading is not None:
+        latest_val_str = f"{latest_reading.mmol:.1f} mmol/L"
+        latest_time_str = latest_reading.timestamp.strftime("%H:%M")
+        if latest_reading.mmol < 3.9:
+            latest_color = "var(--red)"
+        elif latest_reading.mmol > 10.0:
+            latest_color = "var(--amber)"
+        else:
+            latest_color = "var(--green)"
+    else:
+        latest_val_str = "--"
+        latest_time_str = "No readings"
+        latest_color = "var(--text)"
     payload = json.dumps(
         {
             "points": points,
@@ -435,6 +449,11 @@ def render_dashboard_html(
     </div>
 
     <div class="grid">
+      <div class="card">
+        <div class="kpi-label">Latest Glucose</div>
+        <div class="kpi-value" style="color: {latest_color}" id="kpi-latest">{latest_val_str}</div>
+        <div class="kpi-sub" id="kpi-latest-time">at {latest_time_str}</div>
+      </div>
       <div class="card">
         <div class="kpi-label">Time in Range (3.9–10.0)</div>
         <div class="kpi-value" style="color: var(--green)" id="kpi-tir">{stats["tir_in_pct"]}%</div>
