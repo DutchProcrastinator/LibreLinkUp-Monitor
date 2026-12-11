@@ -97,7 +97,10 @@ def _parse_timestamp(record: dict[str, Any]) -> datetime | None:
                 dt = datetime.fromisoformat(cleaned)
             else:
                 dt = datetime.strptime(cleaned, fmt)
-            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+            if dt.tzinfo:
+                return dt
+            local_tz = datetime.now().astimezone().tzinfo
+            return dt.replace(tzinfo=local_tz)
         except ValueError:
             continue
     return None
