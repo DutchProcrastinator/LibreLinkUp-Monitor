@@ -602,6 +602,9 @@ def render_dashboard_html(
 
     let glucoseChart = null;
     let overlayChart = null;
+    if (typeof Chart !== 'undefined') {{
+      Chart.defaults.animation = false;
+    }}
 
     const RANGE_HOURS = {{ '24h': 24, '7d': 24 * 7, '1m': 24 * 30, '1y': 24 * 365 }};
 
