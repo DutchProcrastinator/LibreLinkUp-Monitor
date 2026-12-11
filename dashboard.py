@@ -630,10 +630,16 @@ def render_dashboard_html(
       document.getElementById('bar-in').style.width = `${{inRange.toFixed(1)}}%`;
       document.getElementById('bar-high').style.width = `${{high.toFixed(1)}}%`;
       document.getElementById('kpi-tir-sub').textContent = `Low ${{low.toFixed(1)}}% · High ${{high.toFixed(1)}}%`;
-      document.getElementById('kpi-avg').textContent = `${{avg.toFixed(2)}} mmol/L`;
+      const avgEl = document.getElementById('kpi-avg');
+      avgEl.textContent = `${{avg.toFixed(2)}} mmol/L`;
+      avgEl.style.color = avg < 3.9 ? 'var(--red)' : avg <= 8.6 ? 'var(--green)' : avg <= 10.2 ? '#eab308' : '#f97316';
       document.getElementById('kpi-count').textContent = `${{n}} readings`;
-      document.getElementById('kpi-gmi').textContent = `${{gmi.toFixed(2)}}%`;
-      document.getElementById('kpi-cv').textContent = `${{cv.toFixed(1)}}%`;
+      const gmiEl = document.getElementById('kpi-gmi');
+      gmiEl.textContent = `${{gmi.toFixed(2)}}%`;
+      gmiEl.style.color = gmi < 7.0 ? 'var(--green)' : gmi <= 8.0 ? '#eab308' : '#f97316';
+      const cvEl = document.getElementById('kpi-cv');
+      cvEl.textContent = `${{cv.toFixed(1)}}%`;
+      cvEl.style.color = cv <= 36 ? 'var(--green)' : '#eab308';
       document.getElementById('kpi-minmax').textContent = `Min ${{Math.min(...vals).toFixed(2)}} · Max ${{Math.max(...vals).toFixed(2)}}`;
     }}
 
