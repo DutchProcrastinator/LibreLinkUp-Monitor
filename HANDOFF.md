@@ -1,6 +1,7 @@
 # HANDOFF.md
 
 ## Completed
+- Added and enabled systemd user service and 1-minute timer (`systemd/librelinkup-monitor.service` and `systemd/librelinkup-monitor.timer`, installed in `~/.config/systemd/user/`) to run `/usr/bin/python3 dashboard.py` every minute; documented in `README.md` and logged in `DECISIONS.md`.
 - Updated `dashboard.py` to support the new `glucose.jsonl` schema:
   - Glucose (`type` `0`/`1`, or `"value"`), Meal (`type: 5`), and Note (`type: 6`, skipping empty notes).
   - Deduplication keys: `(timestamp[:16], type)` for glucose and `(timestamp[:16], type, notes)` for meals/notes, sorted chronologically.
