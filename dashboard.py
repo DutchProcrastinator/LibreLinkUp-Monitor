@@ -632,9 +632,25 @@ def render_dashboard_html(
       const tirEl = document.getElementById('kpi-tir');
       tirEl.textContent = `${{inRange.toFixed(1)}}%`;
       tirEl.style.color = inRange > 70 ? 'var(--green)' : inRange >= 50 ? '#eab308' : '#f97316';
-      document.getElementById('bar-low').style.width = `${{low.toFixed(1)}}%`;
-      document.getElementById('bar-in').style.width = `${{inRange.toFixed(1)}}%`;
-      document.getElementById('bar-high').style.width = `${{high.toFixed(1)}}%`;
+      const spanMs = pts.length > 1 ? Math.max(0, new Date(pts[pts.length - 1].t) - new Date(pts[0].t)) : 0;
+      const fmtDur = (ms) => {{
+        const totalMin = Math.round(ms / 60000);
+        const d = Math.floor(totalMin / 1440);
+        const h = Math.floor((totalMin % 1440) / 60);
+        const m = totalMin % 60;
+        if (d > 0) return `${{d}}d ${{h}}h`;
+        if (h > 0) return `${{h}}h ${{m}}m`;
+        return `${{m}}m`;
+      }};
+      const barLow = document.getElementById('bar-low');
+      const barIn = document.getElementById('bar-in');
+      const barHigh = document.getElementById('bar-high');
+      barLow.style.width = `${{low.toFixed(1)}}%`;
+      barIn.style.width = `${{inRange.toFixed(1)}}%`;
+      barHigh.style.width = `${{high.toFixed(1)}}%`;
+      barLow.title = `Low (<3.9): ${{low.toFixed(1)}}% (~${{fmtDur(spanMs * low / 100)}})`;
+      barIn.title = `In Range (3.9–10.0): ${{inRange.toFixed(1)}}% (~${{fmtDur(spanMs * inRange / 100)}})`;
+      barHigh.title = `High (>10.0): ${{high.toFixed(1)}}% (~${{fmtDur(spanMs * high / 100)}})`;
       document.getElementById('kpi-tir-sub').textContent = `Low ${{low.toFixed(1)}}% · High ${{high.toFixed(1)}}%`;
       const avgEl = document.getElementById('kpi-avg');
       avgEl.textContent = `${{avg.toFixed(2)}} mmol/L`;
@@ -673,6 +689,7 @@ def render_dashboard_html(
         return bestIdx;
       }}
 
+      const mealWindows = [];
       (DATA.events || []).forEach(ev => {{
         const evMs = new Date(ev.t).getTime();
         if (pts.length === 0 || evMs < minTs - 3600000 || evMs > maxTs + 3600000) return;
@@ -680,15 +697,43 @@ def render_dashboard_html(
         if (ev.type === 5) {{
           mealPoints[idx] = 2.3;
           mealMeta[idx] = ev;
+          const endIdx = nearestIndex(Math.min(maxTs, evMs + 2 * 3600000));
+          mealWindows.push({{ startIdx: idx, endIdx: Math.max(idx, endIdx) }});
         }} else if (ev.type === 6) {{
           notePoints[idx] = 1.9;
           noteMeta[idx] = ev;
         }}
       }});
 
+      const postMealHighlightPlugin = {{
+        id: 'postMealHighlight',
+        beforeDatasetsDraw(chart) {{
+          if (!mealWindows.length) return;
+          const {{ ctx, chartArea, scales: {{ x }} }} = chart;
+          if (!chartArea || !x) return;
+          ctx.save();
+          mealWindows.forEach(w => {{
+            const x1 = x.getPixelForValue(w.startIdx);
+            const x2 = x.getPixelForValue(w.endIdx);
+            const width = Math.max(6, x2 - x1);
+            ctx.fillStyle = 'rgba(245, 158, 11, 0.10)';
+            ctx.fillRect(x1, chartArea.top, width, chartArea.bottom - chartArea.top);
+            ctx.strokeStyle = 'rgba(245, 158, 11, 0.35)';
+            ctx.lineWidth = 1;
+            ctx.setLineDash([4, 4]);
+            ctx.beginPath();
+            ctx.moveTo(x1, chartArea.top);
+            ctx.lineTo(x1, chartArea.bottom);
+            ctx.stroke();
+          }});
+          ctx.restore();
+        }}
+      }};
+
       if (glucoseChart) glucoseChart.destroy();
       glucoseChart = new Chart(document.getElementById('glucoseChart'), {{
         type: 'line',
+        plugins: [postMealHighlightPlugin],
         data: {{
           labels,
           datasets: [
