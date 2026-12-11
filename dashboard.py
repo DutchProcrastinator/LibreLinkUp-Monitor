@@ -427,9 +427,73 @@ def render_dashboard_html(
     }}
     .chart-title {{ font-size: 1rem; font-weight: 600; margin-bottom: 12px; }}
     canvas {{ max-height: 360px; }}
+    .modal-backdrop {{
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.78);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      z-index: 1000;
+    }}
+    .modal-backdrop.open {{ display: flex; }}
+    .modal {{
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      max-width: 480px;
+      width: 100%;
+      padding: 20px 22px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    }}
+    .modal h2 {{ font-size: 1.1rem; margin-bottom: 10px; color: var(--amber); }}
+    .modal p {{ font-size: 0.9rem; line-height: 1.5; color: var(--text); margin-bottom: 16px; }}
+    .modal-actions {{
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }}
+    .modal-check {{
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.85rem;
+      color: var(--muted);
+      cursor: pointer;
+    }}
+    .modal-btn {{
+      background: var(--accent);
+      color: #0f172a;
+      border: none;
+      padding: 8px 16px;
+      border-radius: 8px;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 0.85rem;
+    }}
   </style>
 </head>
 <body>
+  <div class="modal-backdrop" id="disclaimer-modal" role="dialog" aria-modal="true" aria-labelledby="disclaimer-title">
+    <div class="modal">
+      <h2 id="disclaimer-title">Not a Medical Tool</h2>
+      <p>
+        This dashboard is for informational and personal tracking purposes only.
+        It is not a medical device and must not be used for diagnosis, treatment,
+        or insulin dosing decisions. Use at your own risk.
+      </p>
+      <div class="modal-actions">
+        <label class="modal-check">
+          <input type="checkbox" id="disclaimer-dont-show" />
+          Don't show this again
+        </label>
+        <button class="modal-btn" id="disclaimer-ok">I Understand</button>
+      </div>
+    </div>
+  </div>
   <div class="container">
     <header>
       <h1>LibreLinkUp Monitor</h1>
@@ -495,6 +559,28 @@ def render_dashboard_html(
   </div>
 
   <script>
+    // First-start medical disclaimer
+    (function () {{
+      const KEY = 'librelinkup_disclaimer_dismissed';
+      const modal = document.getElementById('disclaimer-modal');
+      const dontShow = document.getElementById('disclaimer-dont-show');
+      const okBtn = document.getElementById('disclaimer-ok');
+      if (!modal || !okBtn) return;
+      try {{
+        if (localStorage.getItem(KEY) !== '1') {{
+          modal.classList.add('open');
+        }}
+      }} catch (e) {{
+        modal.classList.add('open');
+      }}
+      okBtn.addEventListener('click', () => {{
+        if (dontShow && dontShow.checked) {{
+          try {{ localStorage.setItem(KEY, '1'); }} catch (e) {{}}
+        }}
+        modal.classList.remove('open');
+      }});
+    }})();
+
     const DATA = {payload};
     const TARGET_LOW = {TARGET_LOW_MMOL};
     const TARGET_HIGH = {TARGET_HIGH_MMOL};
