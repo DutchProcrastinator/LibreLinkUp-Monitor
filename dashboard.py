@@ -715,15 +715,22 @@ def render_dashboard_html(
           mealWindows.forEach(w => {{
             const x1 = x.getPixelForValue(w.startIdx);
             const x2 = x.getPixelForValue(w.endIdx);
-            const width = Math.max(6, x2 - x1);
-            ctx.fillStyle = 'rgba(245, 158, 11, 0.10)';
+            const width = Math.max(8, x2 - x1);
+            ctx.fillStyle = 'rgba(245, 158, 11, 0.22)';
             ctx.fillRect(x1, chartArea.top, width, chartArea.bottom - chartArea.top);
-            ctx.strokeStyle = 'rgba(245, 158, 11, 0.35)';
-            ctx.lineWidth = 1;
-            ctx.setLineDash([4, 4]);
+            ctx.strokeStyle = 'rgba(245, 158, 11, 0.85)';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([]);
             ctx.beginPath();
             ctx.moveTo(x1, chartArea.top);
             ctx.lineTo(x1, chartArea.bottom);
+            ctx.stroke();
+            ctx.strokeStyle = 'rgba(245, 158, 11, 0.55)';
+            ctx.lineWidth = 1;
+            ctx.setLineDash([4, 4]);
+            ctx.beginPath();
+            ctx.moveTo(x1 + width, chartArea.top);
+            ctx.lineTo(x1 + width, chartArea.bottom);
             ctx.stroke();
           }});
           ctx.restore();
