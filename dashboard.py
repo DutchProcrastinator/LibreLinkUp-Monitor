@@ -273,8 +273,16 @@ def render_dashboard_html(
         }
         for e in (events or [])
     ]
+    all_timestamps = [r.timestamp for r in readings] + [e.timestamp for e in (events or [])]
+    latest_ts = max(all_timestamps) if all_timestamps else None
     payload = json.dumps(
-        {"points": points, "events": event_items, "stats": stats, "source": source_label}
+        {
+            "points": points,
+            "events": event_items,
+            "stats": stats,
+            "source": source_label,
+            "latestData": latest_ts.isoformat() if latest_ts else None,
+        }
     )
 
     return f"""<!DOCTYPE html>
@@ -323,6 +331,16 @@ def render_dashboard_html(
       padding: 6px 12px;
       border-radius: 999px;
     }}
+    .status-bar {{
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      font-size: 0.82rem;
+      color: var(--muted);
+      margin-top: -14px;
+      margin-bottom: 20px;
+    }}
+    .status-bar strong {{ color: var(--text); font-weight: 600; }}
     .controls {{
       display: flex;
       gap: 8px;
@@ -386,6 +404,12 @@ def render_dashboard_html(
       <h1>LibreLinkUp Monitor</h1>
       <div class="source-badge">Source: {source_label}</div>
     </header>
+
+    <div class="status-bar">
+      <span>Now: <strong id="status-now">--:--:--</strong></span>
+      <span>Last refresh: <strong id="status-refresh">--:--:--</strong> (next in <strong id="status-countdown">60</strong>s)</span>
+      <span>Last new data: <strong id="status-latest">--</strong></span>
+    </div>
 
     <div class="controls">
       <button class="active" data-range="all">All Data</button>
@@ -628,6 +652,39 @@ def render_dashboard_html(
         renderCharts(btn.dataset.range);
       }});
     }});
+
+    const REFRESH_INTERVAL_SEC = 60;
+    const pageLoadedAt = new Date();
+    const latestDataAt = DATA.latestData ? new Date(DATA.latestData) : null;
+    const timeFmt = {{ hour: '2-digit', minute: '2-digit', second: '2-digit' }};
+
+    function formatAge(ms) {{
+      const totalSec = Math.max(0, Math.floor(ms / 1000));
+      if (totalSec < 60) return totalSec + 's ago';
+      const mins = Math.floor(totalSec / 60);
+      if (mins < 60) return mins + 'm ago';
+      const hrs = Math.floor(mins / 60);
+      const remMins = mins % 60;
+      return hrs + 'h ' + remMins + 'm ago';
+    }}
+
+    function updateStatusBar() {{
+      const now = new Date();
+      document.getElementById('status-now').textContent = now.toLocaleTimeString([], timeFmt);
+      document.getElementById('status-refresh').textContent = pageLoadedAt.toLocaleTimeString([], timeFmt);
+      const elapsedSec = Math.floor((now - pageLoadedAt) / 1000);
+      const remainingSec = Math.max(0, REFRESH_INTERVAL_SEC - elapsedSec);
+      document.getElementById('status-countdown').textContent = remainingSec;
+      const latestEl = document.getElementById('status-latest');
+      if (latestDataAt && !isNaN(latestDataAt)) {{
+        latestEl.textContent = latestDataAt.toLocaleTimeString([], timeFmt) + ' (' + formatAge(now - latestDataAt) + ')';
+      }} else {{
+        latestEl.textContent = 'No data';
+      }}
+    }}
+
+    updateStatusBar();
+    setInterval(updateStatusBar, 1000);
 
     renderCharts('all');
   </script>
