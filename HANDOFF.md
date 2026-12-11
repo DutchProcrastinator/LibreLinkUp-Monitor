@@ -1,11 +1,15 @@
 # HANDOFF.md
 
 ## Completed
-- Scaffolded project continuity docs (`AGENTS.md`, `TASKS.md`, `DECISIONS.md`, `HANDOFF.md`, `README.md`, `.gitignore`, `LICENSE`) and initialized the Git repository.
-- Built `dashboard.py` to generate an interactive `dashboard.html` (glucose curve, 3.9–10.0 mmol/L target band, TIR, GMI, CV%, 24-hour overlay) with read-only `~/Documents/glucose.jsonl` / `glucose.json1` import and `.cache/` fallback.
+- Updated `dashboard.py` to support the new `glucose.jsonl` schema:
+  - Glucose (`type` `0`/`1`, or `"value"`), Meal (`type: 5`), and Note (`type: 6`, skipping empty notes).
+  - Deduplication keys: `(timestamp[:16], type)` for glucose and `(timestamp[:16], type, notes)` for meals/notes, sorted chronologically.
+  - Renders meals (amber dots at `y=2.3`) and notes (purple dots at `y=1.9`) under the glucose curve with hover tooltips.
+- Added `tests/test_dashboard.py` and verified `test_parse_glucose_meals_and_notes` and `python dashboard.py --demo`.
+- Logged schema decision in `DECISIONS.md`.
 
 ## Current State
-- Clean working tree on `main` with `origin` remote configured on GitHub.
+- Clean working tree on `main` (`origin` synced).
 
 ## Next Step
-- Build Milestone 2: a CLI summary script for daily/weekly stats (TIR, average glucose, estimated HbA1c/GMI, glycemic variability CV%, min/max).
+- Build Milestone 2: a CLI summary script for daily/weekly stats (TIR, average glucose, estimated HbA1c/GMI, glycemic variability CV%, min/max), reusing `dashboard.py` parsing/stats helpers.

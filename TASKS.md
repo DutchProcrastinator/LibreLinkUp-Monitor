@@ -12,5 +12,6 @@ Initial project bootstrap and Milestone 1: Interactive Dashboard / Daily & Weekl
 - None.
 
 ## Recently Completed
+- [2026-12-11] Added `type: 5` (Meal) and `type: 6` (Note) JSONL schema support, updated deduplication keys, and rendered meal/note dots under the glucose curve in `dashboard.py` + `tests/test_dashboard.py`.
 - [2026-12-11] Built `dashboard.py` generating interactive `dashboard.html` with glucose curve, target range band (3.9–10.0 mmol/L), TIR, GMI, CV%, 24-hour overlay, and read-only `~/Documents` import + `.cache/` fallback.
 - [2026-12-11] Initialized project scaffold and repository.
