@@ -307,6 +307,8 @@ def render_dashboard_html(
     }}
     * {{ box-sizing: border-box; margin: 0; padding: 0; }}
     body {{
+      user-select: text;
+      -webkit-user-select: text;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: var(--bg);
       color: var(--text);
@@ -659,7 +661,13 @@ def render_dashboard_html(
     const timeFmt = {{ hour: '2-digit', minute: '2-digit', second: '2-digit' }};
 
     function formatAge(ms) {{
-      const totalSec = Math.max(0, Math.floor(ms / 1000));
+      if (ms < 0) {{
+        const futureSec = Math.floor(Math.abs(ms) / 1000);
+        if (futureSec < 60) return 'in ' + futureSec + 's';
+        const futureMins = Math.floor(futureSec / 60);
+        return 'in ' + futureMins + 'm';
+      }}
+      const totalSec = Math.floor(ms / 1000);
       if (totalSec < 60) return totalSec + 's ago';
       const mins = Math.floor(totalSec / 60);
       if (mins < 60) return mins + 'm ago';
