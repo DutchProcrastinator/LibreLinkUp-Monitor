@@ -315,7 +315,7 @@ def render_dashboard_html(
       padding: 24px;
       line-height: 1.5;
     }}
-    .container {{ max-width: 1200px; margin: 0 auto; }}
+    .container {{ width: 100%; max-width: none; margin: 0 auto; }}
     header {{
       display: flex;
       flex-wrap: wrap;
