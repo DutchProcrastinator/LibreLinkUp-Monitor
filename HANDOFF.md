@@ -9,8 +9,8 @@
 - Disabled Chart.js animations (`Chart.defaults.animation = false`) so graphs don't move on refresh.
 
 ## Current State
-- Clean working tree on `main` (`origin/main` synced at `d2e2af2`).
-- **Open bug:** `postMealHighlightPlugin` (2-hour amber post-meal highlight on `glucoseChart` for `ev.type === 5` meals) is not visible on the live dashboard even though orange Meal dots render.
+- Clean working tree on `main`.
+- Fixed `postMealHighlightPlugin` in `dashboard.py` (removed duplicate `plugins` key that was overwriting `postMealHighlightPlugin` with `[targetBandPlugin]`, switched to `beforeDatasetsDraw`, and guarded `pt1.x`/`pt2.x` with `Number.isFinite`).
 
 ## Next Step
 - Debug `postMealHighlightPlugin` in `dashboard.py` (check browser console / `chart.getDatasetMeta(1).data` when `mealPoints[endIdx]` is `null`, and ensure `--serve` is restarted), then continue Milestone 2 (CLI summary script).

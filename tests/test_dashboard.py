@@ -85,3 +85,5 @@ def test_parse_glucose_meals_and_notes(tmp_path: Path) -> None:
     html = render_dashboard_html(readings, stats, "test", events=events)
     assert "Pannenkoeken, twee met stroop" in html
     assert "Medicijnen" in html
+    assert "plugins: [targetBandPlugin, postMealHighlightPlugin]" in html
+    assert "plugins: [postMealHighlightPlugin]" not in html
