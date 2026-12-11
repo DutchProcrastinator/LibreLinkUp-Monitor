@@ -514,10 +514,10 @@ def render_dashboard_html(
         if (pts.length === 0 || evMs < minTs - 3600000 || evMs > maxTs + 3600000) return;
         const idx = nearestIndex(evMs);
         if (ev.type === 5) {{
-          mealPoints[idx] = pts[idx].y;
+          mealPoints[idx] = 2.3;
           mealMeta[idx] = ev;
         }} else if (ev.type === 6) {{
-          notePoints[idx] = pts[idx].y;
+          notePoints[idx] = 1.9;
           noteMeta[idx] = ev;
         }}
       }});
@@ -541,23 +541,23 @@ def render_dashboard_html(
               label: 'Meal',
               data: mealPoints,
               showLine: false,
-              pointStyle: 'triangle',
-              pointRadius: 7,
-              pointHoverRadius: 9,
+              pointStyle: 'circle',
+              pointRadius: 4,
+              pointHoverRadius: 6,
               backgroundColor: '#f59e0b',
               borderColor: '#fef3c7',
-              borderWidth: 1.5,
+              borderWidth: 1,
             }},
             {{
               label: 'Note',
               data: notePoints,
               showLine: false,
-              pointStyle: 'rectRot',
-              pointRadius: 6,
-              pointHoverRadius: 8,
+              pointStyle: 'circle',
+              pointRadius: 4,
+              pointHoverRadius: 6,
               backgroundColor: '#a78bfa',
               borderColor: '#ede9fe',
-              borderWidth: 1.5,
+              borderWidth: 1,
             }}
           ]
         }},
@@ -583,7 +583,7 @@ def render_dashboard_html(
           }},
           scales: {{
             x: {{ ticks: {{ color: '#94a3b8', maxTicksLimit: 10 }}, grid: {{ color: '#1e293b' }} }},
-            y: {{ min: 2, suggestedMax: 14, ticks: {{ color: '#94a3b8' }}, grid: {{ color: '#334155' }} }}
+            y: {{ min: 1.5, suggestedMax: 14, ticks: {{ color: '#94a3b8' }}, grid: {{ color: '#334155' }} }}
           }}
         }},
         plugins: [targetBandPlugin]
