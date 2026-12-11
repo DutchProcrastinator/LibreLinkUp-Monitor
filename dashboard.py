@@ -405,6 +405,7 @@ def render_dashboard_html(
       padding: 16px;
     }}
     .kpi-label {{ font-size: 0.78rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }}
+    .kpi-label[title] {{ cursor: help; text-decoration: underline dotted rgba(148, 163, 184, 0.45); text-underline-offset: 3px; }}
     .kpi-value {{ font-size: 1.6rem; font-weight: 700; margin-top: 4px; }}
     .kpi-sub {{ font-size: 0.8rem; color: var(--muted); margin-top: 2px; }}
     .tir-bar {{
@@ -521,7 +522,7 @@ def render_dashboard_html(
         <div class="kpi-sub" id="kpi-latest-time">at {latest_time_str}</div>
       </div>
       <div class="card">
-        <div class="kpi-label">Time in Range (3.9–10.0)</div>
+        <div class="kpi-label" title="The percentage of readings spent in your target glucose range (3.9–10.0 mmol/L). Most adults aim for >70% (~17 hours/day), though >50% may be used for older or high-risk adults. Even a 5% increase is clinically meaningful—always check alongside Time Below Range (<4% below 3.9 mmol/L).">Time in Range (3.9–10.0)</div>
         <div class="kpi-value" style="color: var(--green)" id="kpi-tir">{stats["tir_in_pct"]}%</div>
         <div class="tir-bar">
           <div class="tir-low" id="bar-low" style="width: {stats["tir_low_pct"]}%"></div>
@@ -531,17 +532,17 @@ def render_dashboard_html(
         <div class="kpi-sub" id="kpi-tir-sub">Low {stats["tir_low_pct"]}% · High {stats["tir_high_pct"]}%</div>
       </div>
       <div class="card">
-        <div class="kpi-label">Average Glucose</div>
+        <div class="kpi-label" title="The mean of all your CGM glucose readings over the selected time period. It closely tracks with long-term A1C—for reference, an average of ~8.6 mmol/L (154 mg/dL) corresponds to an A1C of 7.0%, and ~10.2 mmol/L (183 mg/dL) to 8.0%.">Average Glucose</div>
         <div class="kpi-value" id="kpi-avg">{stats["avg_mmol"]} mmol/L</div>
         <div class="kpi-sub" id="kpi-count">{stats["count"]} readings</div>
       </div>
       <div class="card">
-        <div class="kpi-label">Est. GMI (HbA1c)</div>
+        <div class="kpi-label" title="Estimates what your lab A1C would be if your current glucose levels continued for the next 30 days. Most adults target <7.0%, though GMI and lab A1C can differ—and a low GMI is only favorable when not driven by frequent lows.">Est. GMI (HbA1c)</div>
         <div class="kpi-value" id="kpi-gmi">{stats["gmi_pct"]}%</div>
         <div class="kpi-sub">3.31 + 0.02392 × mg/dL</div>
       </div>
       <div class="card">
-        <div class="kpi-label">Variability (CV%)</div>
+        <div class="kpi-label" title="Measures how much your glucose swings up and down relative to your average (standard deviation ÷ mean). A %CV of ≤36% is considered stable, while >36% signals higher glycemic variability and greater risk of hypoglycemia.">Variability (CV%)</div>
         <div class="kpi-value" id="kpi-cv">{stats["cv_pct"]}%</div>
         <div class="kpi-sub" id="kpi-minmax">Min {stats["min_mmol"]} · Max {stats["max_mmol"]}</div>
       </div>
