@@ -1,0 +1,5 @@
+# DECISIONS.md — Architecture Decision Log
+
+- [2026-12-11] **Python 3.11+ as primary language** — Matches `librelinkup-importer` and provides strong data/CLI tooling.
+- [2026-12-11] **Phased roadmap: Dashboard -> CLI Summaries -> Exports -> (Later) DB/Home Assistant** — Delivers immediate visual and analytical value from `glucose.jsonl` before adding external integrations.
+- [2026-12-11] **MIT License** — Chosen for public repository sharing.
