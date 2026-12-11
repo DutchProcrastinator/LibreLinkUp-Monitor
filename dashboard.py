@@ -517,12 +517,12 @@ def render_dashboard_html(
 
     <div class="grid">
       <div class="card">
-        <div class="kpi-label">Latest Glucose</div>
+        <div class="kpi-label" title="Your most recent CGM glucose reading. Colors: Green 3.9–10.0 mmol/L | Yellow >10.0–13.9 mmol/L | Orange >13.9 mmol/L | Red <3.9 mmol/L.">Latest Glucose</div>
         <div class="kpi-value" style="color: {latest_color}" id="kpi-latest">{latest_val_str}</div>
         <div class="kpi-sub" id="kpi-latest-time">at {latest_time_str}</div>
       </div>
       <div class="card">
-        <div class="kpi-label" title="The percentage of readings spent in your target glucose range (3.9–10.0 mmol/L). Most adults aim for >70% (~17 hours/day), though >50% may be used for older or high-risk adults. Even a 5% increase is clinically meaningful—always check alongside Time Below Range (<4% below 3.9 mmol/L).">Time in Range (3.9–10.0)</div>
+        <div class="kpi-label" title="The percentage of readings spent in your target glucose range (3.9–10.0 mmol/L). Most adults aim for >70% (~17 hours/day), though >50% may be used for older or high-risk adults. Even a 5% increase is clinically meaningful—always check alongside Time Below Range (<4% below 3.9 mmol/L). Colors: Green >70% | Yellow 50%–70% | Orange <50%.">Time in Range (3.9–10.0)</div>
         <div class="kpi-value" style="color: var(--green)" id="kpi-tir">{stats["tir_in_pct"]}%</div>
         <div class="tir-bar">
           <div class="tir-low" id="bar-low" style="width: {stats["tir_low_pct"]}%"></div>
@@ -532,17 +532,17 @@ def render_dashboard_html(
         <div class="kpi-sub" id="kpi-tir-sub">Low {stats["tir_low_pct"]}% · High {stats["tir_high_pct"]}%</div>
       </div>
       <div class="card">
-        <div class="kpi-label" title="The mean of all your CGM glucose readings over the selected time period. It closely tracks with long-term A1C—for reference, an average of ~8.6 mmol/L (154 mg/dL) corresponds to an A1C of 7.0%, and ~10.2 mmol/L (183 mg/dL) to 8.0%.">Average Glucose</div>
+        <div class="kpi-label" title="The mean of all your CGM glucose readings over the selected time period. It closely tracks with long-term A1C—for reference, an average of ~8.6 mmol/L (154 mg/dL) corresponds to an A1C of 7.0%, and ~10.2 mmol/L (183 mg/dL) to 8.0%. Colors: Green 3.9–8.6 | Yellow 8.7–10.2 | Orange >10.2 | Red <3.9 mmol/L.">Average Glucose</div>
         <div class="kpi-value" id="kpi-avg">{stats["avg_mmol"]} mmol/L</div>
         <div class="kpi-sub" id="kpi-count">{stats["count"]} readings</div>
       </div>
       <div class="card">
-        <div class="kpi-label" title="Estimates what your lab A1C would be if your current glucose levels continued for the next 30 days. Most adults target <7.0%, though GMI and lab A1C can differ—and a low GMI is only favorable when not driven by frequent lows.">Est. GMI (HbA1c)</div>
+        <div class="kpi-label" title="Estimates what your lab A1C would be if your current glucose levels continued for the next 30 days. Most adults target <7.0%, though GMI and lab A1C can differ—and a low GMI is only favorable when not driven by frequent lows. Colors: Green <7.0% | Yellow 7.0%–8.0% | Orange >8.0%.">Est. GMI (HbA1c)</div>
         <div class="kpi-value" id="kpi-gmi">{stats["gmi_pct"]}%</div>
         <div class="kpi-sub">3.31 + 0.02392 × mg/dL</div>
       </div>
       <div class="card">
-        <div class="kpi-label" title="Measures how much your glucose swings up and down relative to your average (standard deviation ÷ mean). A %CV of ≤36% is considered stable, while >36% signals higher glycemic variability and greater risk of hypoglycemia.">Variability (CV%)</div>
+        <div class="kpi-label" title="Measures how much your glucose swings up and down relative to your average (standard deviation ÷ mean). A %CV of ≤36% is considered stable, while >36% signals higher glycemic variability and greater risk of hypoglycemia. Colors: Green ≤36% | Yellow >36%.">Variability (CV%)</div>
         <div class="kpi-value" id="kpi-cv">{stats["cv_pct"]}%</div>
         <div class="kpi-sub" id="kpi-minmax">Min {stats["min_mmol"]} · Max {stats["max_mmol"]}</div>
       </div>
