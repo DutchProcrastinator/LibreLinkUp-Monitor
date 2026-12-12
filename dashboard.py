@@ -374,8 +374,28 @@ def render_dashboard_html(
     .status-bar strong {{ color: var(--text); font-weight: 600; }}
     .controls {{
       display: flex;
+      flex-wrap: wrap;
+      align-items: center;
       gap: 8px;
       margin-bottom: 20px;
+    }}
+    .custom-range {{
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-left: 4px;
+    }}
+    .custom-range input,
+    .custom-range select {{
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 7px 10px;
+      border-radius: 8px;
+      font-size: 0.875rem;
+    }}
+    .custom-range input {{
+      width: 76px;
     }}
     button {{
       background: var(--card);
@@ -516,6 +536,14 @@ def render_dashboard_html(
       <button data-range="1m">Last 1m</button>
       <button data-range="1y">Last 1y</button>
       <button data-range="all">All Data</button>
+      <div class="custom-range">
+        <input type="number" id="custom-range-val" min="1" step="1" placeholder="Custom" aria-label="Custom range value">
+        <select id="custom-range-unit" aria-label="Custom range unit">
+          <option value="h">hours</option>
+          <option value="d" selected>days</option>
+        </select>
+        <button type="button" data-range="custom" id="custom-range-btn">Apply</button>
+      </div>
     </div>
 
     <div class="grid">
@@ -629,9 +657,16 @@ def render_dashboard_html(
 
     const RANGE_HOURS = {{ '24h': 24, '7d': 24 * 7, '14d': 24 * 14, '1m': 24 * 30, '1y': 24 * 365 }};
 
+    function getCustomHours() {{
+      const val = parseFloat(document.getElementById('custom-range-val')?.value || '');
+      const unit = document.getElementById('custom-range-unit')?.value || 'd';
+      if (!Number.isFinite(val) || val <= 0) return null;
+      return unit === 'd' ? val * 24 : val;
+    }}
+
     function filterPoints(range) {{
       if (range === 'all' || DATA.points.length === 0) return DATA.points;
-      const hours = RANGE_HOURS[range];
+      const hours = range === 'custom' ? getCustomHours() : RANGE_HOURS[range];
       if (!hours) return DATA.points;
       const lastTs = new Date(DATA.points[DATA.points.length - 1].t).getTime();
       const cutoff = lastTs - hours * 3600 * 1000;
@@ -952,12 +987,64 @@ def render_dashboard_html(
       }});
     }}
 
+    const STORAGE_KEYS = {{
+      range: 'librelinkup_range',
+      customVal: 'librelinkup_custom_val',
+      customUnit: 'librelinkup_custom_unit',
+    }};
+
+    function saveRangeState(range) {{
+      try {{
+        localStorage.setItem(STORAGE_KEYS.range, range);
+        const val = document.getElementById('custom-range-val')?.value || '';
+        const unit = document.getElementById('custom-range-unit')?.value || 'd';
+        localStorage.setItem(STORAGE_KEYS.customVal, val);
+        localStorage.setItem(STORAGE_KEYS.customUnit, unit);
+      }} catch (_) {{}}
+    }}
+
+    function loadRangeState() {{
+      try {{
+        const val = localStorage.getItem(STORAGE_KEYS.customVal);
+        const unit = localStorage.getItem(STORAGE_KEYS.customUnit);
+        if (val !== null && document.getElementById('custom-range-val')) {{
+          document.getElementById('custom-range-val').value = val;
+        }}
+        if (unit && document.getElementById('custom-range-unit')) {{
+          document.getElementById('custom-range-unit').value = unit;
+        }}
+        const range = localStorage.getItem(STORAGE_KEYS.range) || '24h';
+        if (range === 'custom' && !getCustomHours()) return '24h';
+        return range;
+      }} catch (_) {{
+        return '24h';
+      }}
+    }}
+
+    function applyRange(range) {{
+      const btn = document.querySelector(`.controls button[data-range="${{range}}"]`)
+        || document.querySelector('.controls button[data-range="24h"]');
+      const effectiveRange = btn?.dataset.range || '24h';
+      document.querySelectorAll('.controls button').forEach(b => b.classList.remove('active'));
+      btn?.classList.add('active');
+      saveRangeState(effectiveRange);
+      renderCharts(effectiveRange);
+    }}
+
     document.querySelectorAll('.controls button').forEach(btn => {{
       btn.addEventListener('click', () => {{
-        document.querySelectorAll('.controls button').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        renderCharts(btn.dataset.range);
+        if (btn.dataset.range === 'custom' && !getCustomHours()) {{
+          document.getElementById('custom-range-val')?.focus();
+          return;
+        }}
+        applyRange(btn.dataset.range);
       }});
+    }});
+
+    document.getElementById('custom-range-val')?.addEventListener('keydown', (e) => {{
+      if (e.key === 'Enter' && getCustomHours()) {{
+        applyRange('custom');
+      }}
     }});
 
     const REFRESH_INTERVAL_SEC = 60;
@@ -999,7 +1086,8 @@ def render_dashboard_html(
     updateStatusBar();
     setInterval(updateStatusBar, 1000);
 
-    renderCharts('24h');
+    const initialRange = loadRangeState();
+    applyRange(initialRange);
     document.getElementById('agp-toggle')?.addEventListener('change', () => {{
       const activeRange = document.querySelector('.controls button.active')?.dataset.range || '24h';
       renderCharts(activeRange);
