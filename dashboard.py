@@ -610,6 +610,11 @@ def render_dashboard_html(
       </div>
       <canvas id="overlayChart"></canvas>
     </div>
+
+    <div class="chart-card">
+      <div class="chart-title">Average Glucose by Hour (mmol/L)</div>
+      <canvas id="hourlyAvgChart"></canvas>
+    </div>
   </div>
 
   <script>
@@ -655,6 +660,7 @@ def render_dashboard_html(
 
     let glucoseChart = null;
     let overlayChart = null;
+    let hourlyAvgChart = null;
     if (typeof Chart !== 'undefined') {{
       Chart.defaults.animation = false;
     }}
@@ -999,6 +1005,66 @@ def render_dashboard_html(
           }}
         }},
         plugins: [targetBandPlugin, postMealHighlightPlugin]
+      }});
+      const hourBuckets = Array.from({{ length: 24 }}, () => []);
+      pts.forEach(p => {{
+        const h = new Date(p.t).getHours();
+        hourBuckets[h].push(p.y);
+      }});
+      const hourLabels = hourBuckets.map((_, h) => `${{String(h).padStart(2, '0')}}:00`);
+      const hourAvgs = hourBuckets.map(arr => arr.length ? +(arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(2) : null);
+      const hourColors = hourAvgs.map(v => {{
+        if (v === null) return 'rgba(148, 163, 184, 0.25)';
+        if (v < TARGET_LOW) return '#ef4444';
+        if (v <= TARGET_HIGH) return '#22c55e';
+        if (v <= 13.9) return '#eab308';
+        return '#f97316';
+      }});
+
+      if (hourlyAvgChart) hourlyAvgChart.destroy();
+      hourlyAvgChart = new Chart(document.getElementById('hourlyAvgChart'), {{
+        type: 'bar',
+        data: {{
+          labels: hourLabels,
+          datasets: [{{
+            label: 'Avg Glucose (mmol/L)',
+            data: hourAvgs,
+            backgroundColor: hourColors,
+            borderRadius: 4,
+          }}]
+        }},
+        options: {{
+          responsive: true,
+          plugins: {{
+            legend: {{ display: false }},
+            tooltip: {{
+              callbacks: {{
+                title: (items) => {{
+                  const h = items[0]?.dataIndex ?? 0;
+                  const hh = String(h).padStart(2, '0');
+                  return `${{hh}}:00 – ${{hh}}:59`;
+                }},
+                label: (ctx) => {{
+                  const h = ctx.dataIndex;
+                  const count = hourBuckets[h].length;
+                  return ctx.parsed.y !== null
+                    ? `${{ctx.parsed.y}} mmol/L (${{count}} readings)`
+                    : 'No data';
+                }}
+              }}
+            }}
+          }},
+          scales: {{
+            x: {{ ticks: {{ color: '#94a3b8' }}, grid: {{ color: 'rgba(148,163,184,0.1)' }} }},
+            y: {{
+              min: 2,
+              suggestedMax: 16,
+              ticks: {{ color: '#94a3b8' }},
+              grid: {{ color: 'rgba(148,163,184,0.12)' }}
+            }}
+          }}
+        }},
+        plugins: [targetBandPlugin]
       }});
     }}
 
