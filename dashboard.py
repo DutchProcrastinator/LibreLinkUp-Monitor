@@ -416,9 +416,11 @@ def render_dashboard_html(
       margin-top: 10px;
       background: #0f172a;
     }}
+    .tir-vlow {{ background: #991b1b; }}
     .tir-low {{ background: var(--red); }}
     .tir-in {{ background: var(--green); }}
-    .tir-high {{ background: var(--amber); }}
+    .tir-high {{ background: #eab308; }}
+    .tir-vhigh {{ background: #f97316; }}
     .chart-card {{
       background: var(--card);
       border: 1px solid var(--border);
@@ -510,6 +512,7 @@ def render_dashboard_html(
     <div class="controls">
       <button class="active" data-range="24h">Last 24h</button>
       <button data-range="7d">Last 7d</button>
+      <button data-range="14d">Last 14d</button>
       <button data-range="1m">Last 1m</button>
       <button data-range="1y">Last 1y</button>
       <button data-range="all">All Data</button>
@@ -525,9 +528,11 @@ def render_dashboard_html(
         <div class="kpi-label" title="The percentage of readings spent in your target glucose range (3.9–10.0 mmol/L). Most adults aim for >70% (~17 hours/day), though >50% may be used for older or high-risk adults. Even a 5% increase is clinically meaningful—always check alongside Time Below Range (<4% below 3.9 mmol/L). Colors: Green >70% | Yellow 50%–70% | Orange <50%.">Time in Range (3.9–10.0)</div>
         <div class="kpi-value" style="color: var(--green)" id="kpi-tir">{stats["tir_in_pct"]}%</div>
         <div class="tir-bar">
+          <div class="tir-vlow" id="bar-vlow" style="width: 0%"></div>
           <div class="tir-low" id="bar-low" style="width: {stats["tir_low_pct"]}%"></div>
           <div class="tir-in" id="bar-in" style="width: {stats["tir_in_pct"]}%"></div>
           <div class="tir-high" id="bar-high" style="width: {stats["tir_high_pct"]}%"></div>
+          <div class="tir-vhigh" id="bar-vhigh" style="width: 0%"></div>
         </div>
         <div class="kpi-sub" id="kpi-tir-sub">Low {stats["tir_low_pct"]}% · High {stats["tir_high_pct"]}%</div>
       </div>
@@ -546,6 +551,16 @@ def render_dashboard_html(
         <div class="kpi-value" id="kpi-cv">{stats["cv_pct"]}%</div>
         <div class="kpi-sub" id="kpi-minmax">Min {stats["min_mmol"]} · Max {stats["max_mmol"]}</div>
       </div>
+      <div class="card">
+        <div class="kpi-label" title="Time in Range (3.9–10.0 mmol/L) and average glucose split between Daytime (06:00–22:00) and Overnight (22:00–06:00).">Day / Night Split</div>
+        <div class="kpi-value" style="font-size: 1.1rem; line-height: 1.4;" id="kpi-daynight">--</div>
+        <div class="kpi-sub" id="kpi-daynight-sub">Day 06:00–22:00 · Night 22:00–06:00</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label" title="Distinct Low (<3.9 mmol/L) and High (>10.0 mmol/L) episodes lasting at least 15 minutes.">Episodes (≥15 min)</div>
+        <div class="kpi-value" style="font-size: 1.2rem; line-height: 1.4;" id="kpi-episodes">--</div>
+        <div class="kpi-sub">Distinct events ≥15m</div>
+      </div>
     </div>
 
     <div class="chart-card">
@@ -554,7 +569,13 @@ def render_dashboard_html(
     </div>
 
     <div class="chart-card">
-      <div class="chart-title">24-Hour Overlay</div>
+      <div class="chart-title" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+        <span>24-Hour Overlay</span>
+        <label style="font-size:0.8rem;font-weight:400;color:var(--muted);cursor:pointer;display:flex;align-items:center;gap:6px;">
+          <input type="checkbox" id="agp-toggle" />
+          AGP Median &amp; IQR (25th–75th)
+        </label>
+      </div>
       <canvas id="overlayChart"></canvas>
     </div>
   </div>
@@ -606,7 +627,7 @@ def render_dashboard_html(
       Chart.defaults.animation = false;
     }}
 
-    const RANGE_HOURS = {{ '24h': 24, '7d': 24 * 7, '1m': 24 * 30, '1y': 24 * 365 }};
+    const RANGE_HOURS = {{ '24h': 24, '7d': 24 * 7, '14d': 24 * 14, '1m': 24 * 30, '1y': 24 * 365 }};
 
     function filterPoints(range) {{
       if (range === 'all' || DATA.points.length === 0) return DATA.points;
@@ -625,37 +646,61 @@ def render_dashboard_html(
       const variance = n > 1 ? vals.reduce((a, b) => a + (b - avg) ** 2, 0) / (n - 1) : 0;
       const cv = avg > 0 ? (Math.sqrt(variance) / avg) * 100 : 0;
       const gmi = 3.31 + 0.02392 * (avg * {MG_DL_PER_MMOL});
-      const low = vals.filter(v => v < TARGET_LOW).length / n * 100;
-      const high = vals.filter(v => v > TARGET_HIGH).length / n * 100;
-      const inRange = 100 - low - high;
+      const vlow = vals.filter(v => v < 3.0).length / n * 100;
+      const low = vals.filter(v => v >= 3.0 && v < TARGET_LOW).length / n * 100;
+      const high = vals.filter(v => v > TARGET_HIGH && v <= 13.9).length / n * 100;
+      const vhigh = vals.filter(v => v > 13.9).length / n * 100;
+      const inRange = 100 - vlow - low - high - vhigh;
 
       const tirEl = document.getElementById('kpi-tir');
       tirEl.textContent = `${{inRange.toFixed(1)}}%`;
       tirEl.style.color = inRange > 70 ? 'var(--green)' : inRange >= 50 ? '#eab308' : '#f97316';
       const spanMs = pts.length > 1 ? Math.max(0, new Date(pts[pts.length - 1].t) - new Date(pts[0].t)) : 0;
-      const fmtDur = (ms) => {{
-        const totalMin = Math.round(ms / 60000);
-        const d = Math.floor(totalMin / 1440);
-        const h = Math.floor((totalMin % 1440) / 60);
+      const fmtDayDur = (pct) => {{
+        const totalMin = Math.round((pct / 100) * 1440);
+        const h = Math.floor(totalMin / 60);
         const m = totalMin % 60;
-        if (d > 0) return `${{d}}d ${{h}}h`;
-        if (h > 0) return `${{h}}h ${{m}}m`;
-        return `${{m}}m`;
+        return h > 0 ? `${{h}}h ${{m}}m/day` : `${{m}}m/day`;
       }};
+      const barVLow = document.getElementById('bar-vlow');
       const barLow = document.getElementById('bar-low');
       const barIn = document.getElementById('bar-in');
       const barHigh = document.getElementById('bar-high');
+      const barVHigh = document.getElementById('bar-vhigh');
+      barVLow.style.width = `${{vlow.toFixed(1)}}%`;
       barLow.style.width = `${{low.toFixed(1)}}%`;
       barIn.style.width = `${{inRange.toFixed(1)}}%`;
       barHigh.style.width = `${{high.toFixed(1)}}%`;
-      barLow.title = `Low (<3.9): ${{low.toFixed(1)}}% (~${{fmtDur(spanMs * low / 100)}})`;
-      barIn.title = `In Range (3.9–10.0): ${{inRange.toFixed(1)}}% (~${{fmtDur(spanMs * inRange / 100)}})`;
-      barHigh.title = `High (>10.0): ${{high.toFixed(1)}}% (~${{fmtDur(spanMs * high / 100)}})`;
-      document.getElementById('kpi-tir-sub').textContent = `Low ${{low.toFixed(1)}}% · High ${{high.toFixed(1)}}%`;
+      barVHigh.style.width = `${{vhigh.toFixed(1)}}%`;
+      barVLow.title = `Very Low (<3.0): ${{vlow.toFixed(1)}}% (${{fmtDayDur(vlow)}} · target <1%)`;
+      barLow.title = `Low (3.0–3.8): ${{low.toFixed(1)}}% (${{fmtDayDur(low)}} · target <4% incl. Very Low)`;
+      barIn.title = `In Range (3.9–10.0): ${{inRange.toFixed(1)}}% (${{fmtDayDur(inRange)}} · target >70%)`;
+      barHigh.title = `High (10.1–13.9): ${{high.toFixed(1)}}% (${{fmtDayDur(high)}} · target <25% incl. Very High)`;
+      barVHigh.title = `Very High (>13.9): ${{vhigh.toFixed(1)}}% (${{fmtDayDur(vhigh)}} · target <5%)`;
+      document.getElementById('kpi-tir-sub').textContent = `VL ${{vlow.toFixed(1)}}% · L ${{low.toFixed(1)}}% · H ${{high.toFixed(1)}}% · VH ${{vhigh.toFixed(1)}}%`;
+
+      // Latest Glucose trend arrow + rate of change
+      if (DATA.points.length >= 2) {{
+        const pLast = DATA.points[DATA.points.length - 1];
+        const pPrev = DATA.points[DATA.points.length - 2];
+        const dtMin = (new Date(pLast.t) - new Date(pPrev.t)) / 60000;
+        if (dtMin > 0 && dtMin <= 30) {{
+          const rate = (pLast.y - pPrev.y) / dtMin;
+          const arrow = rate >= 0.11 ? '↑↑' : rate >= 0.06 ? '↑' : rate > 0.02 ? '↗' : rate >= -0.02 ? '→' : rate > -0.06 ? '↘' : rate > -0.11 ? '↓' : '↓↓';
+          const latestEl = document.getElementById('kpi-latest');
+          latestEl.textContent = `${{pLast.y.toFixed(1)}} mmol/L ${{arrow}}`;
+          const sign = rate >= 0 ? '+' : '';
+          const timeStr = new Date(pLast.t).toLocaleTimeString([], {{ hour: '2-digit', minute: '2-digit' }});
+          document.getElementById('kpi-latest-time').textContent = `at ${{timeStr}} · ${{sign}}${{rate.toFixed(2)}} mmol/L/min`;
+        }}
+      }}
       const avgEl = document.getElementById('kpi-avg');
       avgEl.textContent = `${{avg.toFixed(2)}} mmol/L`;
       avgEl.style.color = avg < 3.9 ? 'var(--red)' : avg <= 8.6 ? 'var(--green)' : avg <= 10.2 ? '#eab308' : '#f97316';
-      document.getElementById('kpi-count').textContent = `${{n}} readings`;
+      const expectedReadings = spanMs > 0 ? Math.max(1, Math.round(spanMs / (5 * 60000)) + 1) : n;
+      const activePct = Math.min(100, Math.round((n / expectedReadings) * 100));
+      const activeColor = activePct >= 70 ? 'var(--green)' : '#eab308';
+      document.getElementById('kpi-count').innerHTML = `${{n}} readings · <span style="color:${{activeColor}}" title="Active Sensor Time (target ≥70%)">${{activePct}}% active</span>`;
       const gmiEl = document.getElementById('kpi-gmi');
       gmiEl.textContent = `${{gmi.toFixed(2)}}%`;
       gmiEl.style.color = gmi < 7.0 ? 'var(--green)' : gmi <= 8.0 ? '#eab308' : '#f97316';
@@ -663,6 +708,43 @@ def render_dashboard_html(
       cvEl.textContent = `${{cv.toFixed(1)}}%`;
       cvEl.style.color = cv <= 36 ? 'var(--green)' : '#eab308';
       document.getElementById('kpi-minmax').textContent = `Min ${{Math.min(...vals).toFixed(2)}} · Max ${{Math.max(...vals).toFixed(2)}}`;
+
+      // Day (06:00-22:00) vs Night (22:00-06:00) split
+      const dayPts = pts.filter(p => {{ const h = new Date(p.t).getHours(); return h >= 6 && h < 22; }});
+      const nightPts = pts.filter(p => {{ const h = new Date(p.t).getHours(); return h < 6 || h >= 22; }});
+      const calcSplit = (arr) => {{
+        if (!arr.length) return '--';
+        const inR = arr.filter(p => p.y >= TARGET_LOW && p.y <= TARGET_HIGH).length / arr.length * 100;
+        const m = arr.reduce((a, p) => a + p.y, 0) / arr.length;
+        return `${{inR.toFixed(0)}}% (${{m.toFixed(1)}})`;
+      }};
+      document.getElementById('kpi-daynight').innerHTML = `Day: ${{calcSplit(dayPts)}}<br>Night: ${{calcSplit(nightPts)}}`;
+
+      // Distinct Low (<3.9) and High (>10.0) episodes lasting >= 15 min
+      const countEpisodes = (pred) => {{
+        let count = 0, startTs = null, lastTs = null;
+        for (const p of pts) {{
+          const ts = new Date(p.t).getTime();
+          if (pred(p.y)) {{
+            if (startTs === null) {{
+              startTs = ts;
+            }} else if (ts - lastTs > 30 * 60000) {{
+              if (lastTs - startTs >= 15 * 60000) count++;
+              startTs = ts;
+            }}
+            lastTs = ts;
+          }} else if (startTs !== null) {{
+            if (lastTs - startTs >= 15 * 60000) count++;
+            startTs = null;
+            lastTs = null;
+          }}
+        }}
+        if (startTs !== null && lastTs - startTs >= 15 * 60000) count++;
+        return count;
+      }};
+      const lowEps = countEpisodes(v => v < TARGET_LOW);
+      const highEps = countEpisodes(v => v > TARGET_HIGH);
+      document.getElementById('kpi-episodes').innerHTML = `<span style="color:var(--red)">${{lowEps}} Low</span> · <span style="color:#eab308">${{highEps}} High</span>`;
     }}
 
     function renderCharts(range) {{
@@ -808,20 +890,51 @@ def render_dashboard_html(
         plugins: [targetBandPlugin, postMealHighlightPlugin]
       }});
 
+      const agpEnabled = document.getElementById('agp-toggle')?.checked;
       const byDay = {{}};
       pts.forEach(p => {{
         if (!byDay[p.day]) byDay[p.day] = [];
         byDay[p.day].push({{ x: p.hour, y: p.y }});
       }});
       const palette = ['#38bdf8', '#a78bfa', '#34d399', '#fbbf24', '#f472b6', '#60a5fa'];
-      const overlayDatasets = Object.entries(byDay).map(([day, data], idx) => ({{
+      const dayDatasets = Object.entries(byDay).map(([day, data], idx) => ({{
         label: day,
         data,
-        borderColor: palette[idx % palette.length],
-        borderWidth: 1.8,
+        borderColor: agpEnabled ? 'rgba(148, 163, 184, 0.22)' : palette[idx % palette.length],
+        borderWidth: agpEnabled ? 1 : 1.8,
         pointRadius: 0,
         tension: 0.25,
       }}));
+
+      const overlayDatasets = [];
+      if (agpEnabled && pts.length > 0) {{
+        const buckets = Array.from({{ length: 48 }}, () => []);
+        pts.forEach(p => {{
+          const idx = Math.min(47, Math.max(0, Math.floor(p.hour * 2)));
+          buckets[idx].push(p.y);
+        }});
+        const quantile = (sorted, q) => {{
+          const pos = (sorted.length - 1) * q;
+          const base = Math.floor(pos);
+          const rest = pos - base;
+          return sorted[base + 1] !== undefined ? sorted[base] + rest * (sorted[base + 1] - sorted[base]) : sorted[base];
+        }};
+        const p25 = [], p50 = [], p75 = [];
+        buckets.forEach((arr, i) => {{
+          if (!arr.length) return;
+          arr.sort((a, b) => a - b);
+          const x = i * 0.5 + 0.25;
+          p25.push({{ x, y: quantile(arr, 0.25) }});
+          p50.push({{ x, y: quantile(arr, 0.50) }});
+          p75.push({{ x, y: quantile(arr, 0.75) }});
+        }});
+        overlayDatasets.push(
+          {{ label: '75th Percentile', data: p75, borderColor: 'transparent', pointRadius: 0, tension: 0.3, fill: false }},
+          {{ label: 'IQR (25th–75th)', data: p25, borderColor: 'transparent', backgroundColor: 'rgba(56, 189, 248, 0.2)', pointRadius: 0, tension: 0.3, fill: '-1' }},
+          {{ label: 'Median (50th)', data: p50, borderColor: '#38bdf8', borderWidth: 2.5, pointRadius: 0, tension: 0.3, fill: false }}
+        );
+      }}
+      overlayDatasets.push(...dayDatasets);
 
       if (overlayChart) overlayChart.destroy();
       overlayChart = new Chart(document.getElementById('overlayChart'), {{
@@ -887,6 +1000,10 @@ def render_dashboard_html(
     setInterval(updateStatusBar, 1000);
 
     renderCharts('24h');
+    document.getElementById('agp-toggle')?.addEventListener('change', () => {{
+      const activeRange = document.querySelector('.controls button.active')?.dataset.range || '24h';
+      renderCharts(activeRange);
+    }});
   </script>
 </body>
 </html>
