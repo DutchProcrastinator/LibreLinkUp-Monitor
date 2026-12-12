@@ -11,18 +11,18 @@ Python CLI and dashboard toolkit for visualizing, summarizing, and exporting Fre
 ## Tech Stack
 - Python 3.11+
 
-## Systemd User Service (1-Minute Timer)
-Install the unit files from `systemd/` into `~/.config/systemd/user/` and enable the 1-minute timer:
+## Systemd User Service
+Install the unit file from `systemd/` into `~/.config/systemd/user/` and enable the service to run at boot:
 ```bash
 mkdir -p ~/.config/systemd/user
-cp systemd/librelinkup-monitor.service systemd/librelinkup-monitor.timer ~/.config/systemd/user/
+cp systemd/librelinkup-monitor.service ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now librelinkup-monitor.timer
+systemctl --user enable --now librelinkup-monitor.service
 ```
 
-Check timer status and service logs:
+Check service status and logs:
 ```bash
-systemctl --user list-timers librelinkup-monitor.timer
+systemctl --user status librelinkup-monitor.service
 journalctl --user -u librelinkup-monitor.service -n 20
 ```
 
