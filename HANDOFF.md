@@ -1,16 +1,13 @@
 # HANDOFF.md
 
 ## Completed
-- Implemented CGM Dashboard Polish Checklist in `dashboard.py`:
-  - Est. GMI reliability indicator (`Preliminary: needs 14d & ≥70% active` when `< 14d` or `< 70%` active).
-  - Episodes (≥15 min) Low count colored green when `0 Low` and red only when `>= 1`.
-  - Merged overlapping 2-hour post-meal shaded windows into a single flat-opacity band while keeping meal marker lines distinct.
-  - Added Lab Glucose History tooltip note clarifying `8.6 / 10.2 mmol/L` average-glucose cutoffs vs. fasting/post-meal venous draws.
-  - Added global `mmol/L | mg/dL` header toggle (`1 mmol/L = 18.0182 mg/dL`) persisted in `localStorage` and wired to `applyRange`.
-- Verified `python3 dashboard.py` and `python3 -m unittest discover -s tests` (5 tests passing).
+- Added custom meal logging in `meals.py` (`add` / `list` CLI, `meals.jsonl` storage, past or `"now"` timestamps, closest glucose lookup from `glucose.jsonl`).
+- Integrated `meals.jsonl` into `dashboard.py` (`parse_custom_meals_jsonl()`), plus `+ Add Meal` header button, modal UI, and `POST /api/meals` endpoint in `--serve` mode.
+- Added unit tests in `tests/test_meals.py` and future meal-expansion tasks in `TASKS.md`.
+- Verified `python3 -m unittest discover -s tests` (7 tests passing) and `python3 dashboard.py`.
 
 ## Current State
-- `dashboard.py` has uncommitted changes from this session (all 5 tests passing).
+- Uncommitted working changes: `dashboard.py`, `meals.py`, `tests/test_meals.py` (all 7 tests passing).
 
 ## Next Step
-- Commit `dashboard.py` changes if ready, then continue Milestone 2: build the CLI summary script for daily/weekly stats (TIR, average glucose, estimated GMI, CV%, min/max) using `TASKS.md` and `dashboard.py` as reference.
+- Commit `dashboard.py`, `meals.py`, and `tests/test_meals.py`, then continue Milestone 2: build the CLI summary script for daily/weekly stats (TIR, average glucose, estimated GMI, CV%, min/max) using `TASKS.md` and `dashboard.py` as reference.

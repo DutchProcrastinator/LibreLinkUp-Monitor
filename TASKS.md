@@ -7,6 +7,7 @@ Initial project bootstrap and Milestone 1: Interactive Dashboard / Daily & Weekl
 1. Build a CLI summary script for daily/weekly stats (TIR, average glucose, estimated HbA1c/GMI, glycemic variability CV%, min/max).
 2. Add export utilities to convert `glucose.jsonl` to clean CSV/Excel or printable PDF summary reports.
 3. *(Later)* Explore database / Grafana / Home Assistant integration (SQLite/InfluxDB).
+4. *(Later)* Expand custom meals (`meals.jsonl`) with more product information (calories, protein, fat, fiber, etc.) and a custom food list for quicker meal entry.
 
 ## Active Bugs / Blockers
 - None.
