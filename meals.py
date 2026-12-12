@@ -13,7 +13,7 @@ from typing import Any
 
 from dashboard import GlucoseReading, parse_glucose_jsonl, resolve_glucose_file
 
-DEFAULT_MEALS_PATH = Path(__file__).resolve().parent / "meals.jsonl"
+DEFAULT_MEALS_PATH = Path.home() / "Documents" / ".librelink" / "meals.jsonl"
 
 
 @dataclass(frozen=True)

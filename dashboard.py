@@ -33,7 +33,7 @@ from labworks import (
 )
 
 TARGET_LOW_MMOL = 3.9
-DEFAULT_MEALS_PATH = Path(__file__).resolve().parent / "meals.jsonl"
+DEFAULT_MEALS_PATH = Path.home() / "Documents" / ".librelink" / "meals.jsonl"
 TARGET_HIGH_MMOL = 10.0
 MG_DL_PER_MMOL = 18.0182
 CACHE_PATH = Path(".cache") / "glucose_last.jsonl"
@@ -68,19 +68,19 @@ class EventMarker:
 
 
 def resolve_glucose_file(explicit_path: Path | None = None) -> tuple[Path | None, str]:
-    """Locate the glucose data file without mutating the source in Documents."""
+    """Locate the glucose data file without mutating the source in ~/Documents/.librelink."""
     if explicit_path is not None:
         if not explicit_path.exists():
             raise FileNotFoundError(f"Input file not found: {explicit_path}")
         return explicit_path, f"explicit ({explicit_path})"
 
-    docs_dir = Path.home() / "Documents"
+    docs_dir = Path.home() / "Documents" / ".librelink"
     for name in CANDIDATE_FILENAMES:
         candidate = docs_dir / name
         if candidate.is_file():
             CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(candidate, CACHE_PATH)
-            return candidate, f"Documents ({candidate})"
+            return candidate, f"Documents/.librelink ({candidate})"
 
     for name in CANDIDATE_FILENAMES:
         local = Path(name)

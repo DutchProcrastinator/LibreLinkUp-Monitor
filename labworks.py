@@ -79,13 +79,13 @@ def resolve_data_file(
     candidates: tuple[str, ...],
     cache_path: Path,
 ) -> Path | None:
-    """Locate a labworks/HbA1c file in explicit path, ~/Documents, local dir, or .cache."""
+    """Locate a labworks/HbA1c file in explicit path, ~/Documents/.librelink, local dir, or .cache."""
     if explicit_path is not None:
         if not explicit_path.exists():
             raise FileNotFoundError(f"Input file not found: {explicit_path}")
         return explicit_path
 
-    docs_dir = Path.home() / "Documents"
+    docs_dir = Path.home() / "Documents" / ".librelink"
     for name in candidates:
         candidate = docs_dir / name
         if candidate.is_file():
