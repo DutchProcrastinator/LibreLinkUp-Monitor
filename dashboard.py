@@ -395,7 +395,7 @@ def render_dashboard_html(
       font-size: 0.875rem;
     }}
     .custom-range input {{
-      width: 76px;
+      width: 96px;
     }}
     button {{
       background: var(--card);
