@@ -541,6 +541,10 @@ def render_dashboard_html(
         <select id="custom-range-unit" aria-label="Custom range unit">
           <option value="h">hours</option>
           <option value="d" selected>days</option>
+          <option value="w">weeks</option>
+          <option value="m">months</option>
+          <option value="q">quarters</option>
+          <option value="y">years</option>
         </select>
         <button type="button" data-range="custom" id="custom-range-btn">Apply</button>
       </div>
@@ -657,11 +661,13 @@ def render_dashboard_html(
 
     const RANGE_HOURS = {{ '24h': 24, '7d': 24 * 7, '14d': 24 * 14, '1m': 24 * 30, '1y': 24 * 365 }};
 
+    const UNIT_HOURS = {{ h: 1, d: 24, w: 24 * 7, m: 24 * 30, q: 24 * 90, y: 24 * 365 }};
+
     function getCustomHours() {{
       const val = parseFloat(document.getElementById('custom-range-val')?.value || '');
       const unit = document.getElementById('custom-range-unit')?.value || 'd';
       if (!Number.isFinite(val) || val <= 0) return null;
-      return unit === 'd' ? val * 24 : val;
+      return val * (UNIT_HOURS[unit] || 24);
     }}
 
     function filterPoints(range) {{
