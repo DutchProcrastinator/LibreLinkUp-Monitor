@@ -1088,13 +1088,15 @@ def render_dashboard_html(
       const pts = filterPoints(range);
       updateKPIs(pts);
 
-      const values = pts.map(p => ({{ x: new Date(p.t).getTime(), y: toDisplayVal(p.y) }}));
-
       const minTs = pts.length ? new Date(pts[0].t).getTime() : 0;
       const maxTs = pts.length ? new Date(pts[pts.length - 1].t).getTime() : 0;
       const rangeHours = range === 'custom' ? getCustomHours() : RANGE_HOURS[range];
       const xMax = maxTs || Date.now();
       const xMin = rangeHours ? xMax - rangeHours * 3600000 : minTs;
+      const xSpanHours = Math.max(0.1, (xMax - xMin) / 3600000);
+      const toX = (tsMs) => (tsMs - xMin) / 3600000;
+
+      const values = pts.map(p => ({{ x: toX(new Date(p.t).getTime()), y: toDisplayVal(p.y) }}));
 
       const mealPoints = [];
       const notePoints = [];
@@ -1109,13 +1111,13 @@ def render_dashboard_html(
         if (pts.length === 0 || evMs < xMin - 2 * 3600000 || evMs > xMax + 3600000) return;
         if (ev.type === 5) {{
           if (evMs >= xMin && evMs <= xMax) {{
-            mealPoints.push({{ x: evMs, y: toDisplayVal(2.3) }});
+            mealPoints.push({{ x: toX(evMs), y: toDisplayVal(2.3) }});
             mealMeta.push(ev);
           }}
-          mealWindows.push({{ startMs: evMs, endMs: evMs + 2 * 3600000 }});
+          mealWindows.push({{ startX: toX(evMs), endX: toX(evMs + 2 * 3600000) }});
         }} else if (ev.type === 6) {{
           if (evMs >= xMin && evMs <= xMax) {{
-            notePoints.push({{ x: evMs, y: 1.9 }});
+            notePoints.push({{ x: toX(evMs), y: 1.9 }});
             noteMeta.push(ev);
           }}
         }}
@@ -1124,7 +1126,7 @@ def render_dashboard_html(
       (DATA.labGlucose || []).forEach(lg => {{
         const lgMs = new Date(lg.t).getTime();
         if (pts.length === 0 || lgMs < xMin || lgMs > xMax) return;
-        labPoints.push({{ x: lgMs, y: toDisplayVal(lg.mmol) }});
+        labPoints.push({{ x: toX(lgMs), y: toDisplayVal(lg.mmol) }});
         labMeta.push(lg);
       }});
 
@@ -1136,8 +1138,8 @@ def render_dashboard_html(
           if (!chartArea || !x) return;
           const intervals = [];
           mealWindows.forEach(w => {{
-            const x1 = Math.max(chartArea.left, Math.min(chartArea.right, x.getPixelForValue(w.startMs)));
-            const x2 = Math.max(chartArea.left, Math.min(chartArea.right, x.getPixelForValue(w.endMs)));
+            const x1 = Math.max(chartArea.left, Math.min(chartArea.right, x.getPixelForValue(w.startX)));
+            const x2 = Math.max(chartArea.left, Math.min(chartArea.right, x.getPixelForValue(w.endX)));
             if (Number.isFinite(x1) && Number.isFinite(x2) && x2 > x1) {{
               intervals.push({{ x1, x2 }});
             }}
@@ -1243,7 +1245,7 @@ def render_dashboard_html(
             legend: {{ labels: {{ color: '#94a3b8' }} }},
             tooltip: {{
               callbacks: {{
-                title: (items) => items.length ? new Date(items[0].parsed.x).toLocaleString([], {{ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }}) : '',
+                title: (items) => items.length ? new Date(xMin + items[0].parsed.x * 3600000).toLocaleString([], {{ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }}) : '',
                 afterLabel: (ctx) => {{
                   if (ctx.datasetIndex === 1 && mealMeta[ctx.dataIndex]) {{
                     const m = mealMeta[ctx.dataIndex];
@@ -1267,13 +1269,13 @@ def render_dashboard_html(
           scales: {{
             x: {{
               type: 'linear',
-              min: xMin || undefined,
-              max: xMax || undefined,
+              min: 0,
+              max: xSpanHours,
               ticks: {{
                 color: '#94a3b8',
                 maxTicksLimit: 10,
                 callback: (val) => {{
-                  const d = new Date(val);
+                  const d = new Date(xMin + val * 3600000);
                   return (rangeHours && rangeHours <= 24)
                     ? d.toLocaleTimeString([], {{ hour: '2-digit', minute: '2-digit' }})
                     : d.toLocaleString([], {{ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }});
