@@ -868,6 +868,13 @@ def render_dashboard_html(
               label: 'Glucose (mmol/L)',
               data: values,
               borderColor: '#38bdf8',
+              segment: {{
+                borderColor: (ctx) => {{
+                  const y0 = ctx.p0?.parsed?.y;
+                  const y1 = ctx.p1?.parsed?.y;
+                  return (y0 > TARGET_HIGH || y1 > TARGET_HIGH) ? '#eab308' : '#38bdf8';
+                }},
+              }},
               backgroundColor: 'rgba(56, 189, 248, 0.15)',
               borderWidth: 2,
               pointRadius: 1.5,
