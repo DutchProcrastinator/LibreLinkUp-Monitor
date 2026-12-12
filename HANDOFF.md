@@ -1,15 +1,14 @@
 # HANDOFF.md
 
 ## Completed
-- Added **Active Sensor Time (%)** next to reading count (`kpi-count`, target ≥70%) and **Last 14d** filter button (`data-range="14d"`) in `dashboard.py`.
-- Split TIR bar into **5 clinical bands** (Very Low `<3.0`, Low `3.0–3.8`, In Range `3.9–10.0`, High `10.1–13.9`, Very High `>13.9`) with `%` and `h m/day` hover tooltips.
-- Added **Latest Glucose Trend** arrow (`↑↑`..`↓↓`) and rate of change (`mmol/L/min`) next to latest reading.
-- Added **Day / Night Split** (06:00–22:00 vs 22:00–06:00 TIR & avg) and **Episodes (≥15 min)** (distinct Low/High events) KPI cards.
-- Added **AGP Median & IQR (25th–75th)** toggle to the 24-Hour Overlay chart.
-- Verified `python3 dashboard.py` generation and pushed to `origin/main` (`beed2bf`).
+- Persisted selected time range in `localStorage` across page refreshes and added a custom range input (`hours`, `days`, `weeks`, `months`, `quarters`, `years`) in `dashboard.py`.
+- Colored glucose curve segments and points yellow (`#eab308`) when above `TARGET_HIGH` (`10.0` mmol/L) in `dashboard.py`.
+- Added **Average Glucose by Hour (mmol/L)** bar chart (`#hourlyAvgChart`) at the bottom of `dashboard.py` with established glucose color thresholds.
+- Added **Always in Target (3.9–10.0)** and **Always Above Target (>10.0)** hourly pattern summary (`#hourly-patterns`) with consecutive-hour merging (e.g., `01:00–08:59`), hidden for `<=24h` spans.
+- Verified `python3 dashboard.py` and pushed all changes to `origin/main` (`522838e`).
 
 ## Current State
-- Clean working tree on `main`.
+- Clean working tree on `main` (all code changes committed and pushed).
 
 ## Next Step
 - Continue Milestone 2: build the CLI summary script for daily/weekly stats (TIR, average glucose, estimated GMI, CV%, min/max) using `TASKS.md` and `dashboard.py` as reference.
