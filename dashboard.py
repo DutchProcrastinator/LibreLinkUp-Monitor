@@ -19,6 +19,19 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from labworks import (
+    HBA1C_CACHE_PATH,
+    HBA1C_CANDIDATES,
+    LABWORKS_CACHE_PATH,
+    LABWORKS_CANDIDATES,
+    LabGlucoseEntry,
+    LabHbA1cEntry,
+    compute_prior_14d_gmi,
+    parse_lab_glucose,
+    parse_lab_hba1c,
+    resolve_data_file,
+)
+
 TARGET_LOW_MMOL = 3.9
 TARGET_HIGH_MMOL = 10.0
 MG_DL_PER_MMOL = 18.0182
@@ -264,6 +277,8 @@ def render_dashboard_html(
     stats: dict[str, Any],
     source_label: str,
     events: list[EventMarker] | None = None,
+    lab_glucose: list[LabGlucoseEntry] | None = None,
+    lab_hba1c: list[LabHbA1cEntry] | None = None,
 ) -> str:
     """Render a self-contained interactive HTML dashboard using Chart.js."""
     points = [
@@ -304,10 +319,35 @@ def render_dashboard_html(
         latest_val_str = "--"
         latest_time_str = "No readings"
         latest_color = "var(--text)"
+    lab_glucose_items = [
+        {
+            "t": g.timestamp.isoformat(),
+            "day": g.timestamp.strftime("%Y-%m-%d"),
+            "mmol": g.mmol,
+            "mg_dl": g.mg_dl,
+        }
+        for g in (lab_glucose or [])
+    ]
+    lab_hba1c_items = []
+    for h in (lab_hba1c or []):
+        prior_gmi, active_pct = compute_prior_14d_gmi(readings, h.datum)
+        lab_hba1c_items.append(
+            {
+                "datum": h.datum.isoformat(),
+                "waarde": h.mmol_mol,
+                "a1c_pct": h.a1c_pct,
+                "eag_mmol": h.eag_mmol,
+                "eag_mg_dl": h.eag_mg_dl,
+                "prior_14d_gmi": prior_gmi,
+                "prior_14d_active_pct": active_pct,
+            }
+        )
     payload = json.dumps(
         {
             "points": points,
             "events": event_items,
+            "labGlucose": lab_glucose_items,
+            "labHbA1c": lab_hba1c_items,
             "stats": stats,
             "source": source_label,
             "latestData": latest_ts.isoformat() if latest_ts else None,
@@ -497,6 +537,47 @@ def render_dashboard_html(
       cursor: pointer;
       font-size: 0.85rem;
     }}
+    .nav-tabs {{
+      display: flex;
+      gap: 8px;
+      margin-bottom: 14px;
+    }}
+    .nav-tab {{
+      background: var(--card);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 16px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      cursor: pointer;
+    }}
+    .nav-tab.active {{
+      background: var(--accent);
+      color: #0b1120;
+      border-color: var(--accent);
+    }}
+    .lab-table {{
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.85rem;
+    }}
+    .lab-table th, .lab-table td {{
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+    }}
+    .lab-table th {{
+      color: var(--muted);
+      font-weight: 600;
+    }}
+    .lab-badge {{
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+    }}
   </style>
 </head>
 <body>
@@ -522,6 +603,13 @@ def render_dashboard_html(
       <h1>LibreLinkUp Monitor</h1>
       <div class="source-badge">Source: {source_label}</div>
     </header>
+
+    <div class="nav-tabs">
+      <button class="nav-tab active" data-view="overview">Overview</button>
+      <button class="nav-tab" data-view="labs">Lab Results</button>
+    </div>
+
+    <div id="view-overview">
 
     <div class="status-bar">
       <span>Now: <strong id="status-now">--:--:--</strong></span>
@@ -577,6 +665,7 @@ def render_dashboard_html(
         <div class="kpi-label" title="Estimates what your lab A1C would be if your current glucose levels continued for the next 30 days. Most adults target <7.0%, though GMI and lab A1C can differ—and a low GMI is only favorable when not driven by frequent lows. Colors: Green <7.0% | Yellow 7.0%–8.0% | Orange >8.0%.">Est. GMI (HbA1c)</div>
         <div class="kpi-value" id="kpi-gmi">{stats["gmi_pct"]}%</div>
         <div class="kpi-sub">3.31 + 0.02392 × mg/dL</div>
+        <div class="kpi-sub" id="kpi-gmi-lab-delta" title="Lab A1C reflects ~2-3 months of glycemia; GMI reflects the selected CGM window (most reliable at 14 days with >= 70% active sensor time)."></div>
       </div>
       <div class="card">
         <div class="kpi-label" title="Measures how much your glucose swings up and down relative to your average (standard deviation ÷ mean). A %CV of ≤36% is considered stable, while >36% signals higher glycemic variability and greater risk of hypoglycemia. Colors: Green ≤36% | Yellow >36%.">Variability (CV%)</div>
@@ -616,6 +705,58 @@ def render_dashboard_html(
       <canvas id="hourlyAvgChart"></canvas>
       <div id="hourly-patterns" style="margin-top:12px;font-size:0.85rem;color:var(--muted);display:flex;flex-wrap:wrap;gap:16px;"></div>
     </div>
+    </div><!-- /#view-overview -->
+
+    <div id="view-labs" style="display:none">
+      <div class="grid" id="lab-kpis">
+        <div class="card">
+          <div class="kpi-label">Last Lab HbA1c vs. Est. GMI</div>
+          <div class="kpi-value" id="lab-kpi-hba1c">--</div>
+          <div class="kpi-sub" id="lab-kpi-hba1c-delta">No lab HbA1c data</div>
+        </div>
+        <div class="card">
+          <div class="kpi-label">Last Lab Glucose vs. CGM Avg</div>
+          <div class="kpi-value" id="lab-kpi-glucose">--</div>
+          <div class="kpi-sub" id="lab-kpi-glucose-sub">No lab glucose data</div>
+        </div>
+        <div class="card">
+          <div class="kpi-label">Days Since Last Lab</div>
+          <div class="kpi-value" id="lab-kpi-days">--</div>
+          <div class="kpi-sub" id="lab-kpi-reminder">ADA recommends A1C testing every 3 months when not at goal or after treatment changes, and at least twice a year when stable at goal.</div>
+        </div>
+      </div>
+
+      <div class="chart-card">
+        <div class="chart-title">HbA1c Trend (All Historical Draws)</div>
+        <canvas id="hba1cChart"></canvas>
+      </div>
+
+      <div class="chart-card">
+        <div class="chart-title">Lab Glucose History (All Historical Draws)</div>
+        <canvas id="labGlucoseChart"></canvas>
+      </div>
+
+      <div class="chart-card">
+        <div class="chart-title">Lab Glucose vs. eAG &amp; Prior 14d CGM GMI</div>
+        <div style="overflow-x:auto;">
+          <table class="lab-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Lab HbA1c</th>
+                <th>Calculated eAG</th>
+                <th>Lab Glucose</th>
+                <th>Prior 14d CGM GMI</th>
+                <th>Notes</th>
+              </tr>
+            </thead>
+            <tbody id="lab-comparison-body">
+              <tr><td colspan="6" style="color:var(--muted);">No lab records loaded.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div><!-- /#view-labs -->
   </div>
 
   <script>
@@ -752,6 +893,23 @@ def render_dashboard_html(
       const gmiEl = document.getElementById('kpi-gmi');
       gmiEl.textContent = `${{gmi.toFixed(2)}}%`;
       gmiEl.style.color = gmi < 7.0 ? 'var(--green)' : gmi <= 8.0 ? '#eab308' : '#f97316';
+      const gmiLabDeltaEl = document.getElementById('kpi-gmi-lab-delta');
+      if (gmiLabDeltaEl) {{
+        const labs = DATA.labHbA1c || [];
+        if (labs.length) {{
+          const lastLab = labs[labs.length - 1];
+          const diffPct = gmi - lastLab.a1c_pct;
+          const curMmolMol = Math.round((gmi - 2.15) / 0.0915);
+          const diffMmolMol = curMmolMol - Math.round(lastLab.waarde);
+          const sPct = diffPct >= 0 ? '+' : '';
+          const sMmol = diffMmolMol >= 0 ? '+' : '';
+          const dStr = new Date(lastLab.datum + 'T00:00:00').toLocaleDateString([], {{ month: 'short', day: 'numeric' }});
+          gmiLabDeltaEl.textContent = `vs. Last Lab: ${{lastLab.a1c_pct.toFixed(1)}}% (${{Math.round(lastLab.waarde)}} mmol/mol) on ${{dStr}} (${{sPct}}${{diffPct.toFixed(1)}}% / ${{sMmol}}${{diffMmolMol}} mmol/mol)`;
+        }} else {{
+          gmiLabDeltaEl.textContent = '';
+        }}
+      }}
+      if (typeof renderLabResults === 'function') renderLabResults(gmi, avg);
       const cvEl = document.getElementById('kpi-cv');
       cvEl.textContent = `${{cv.toFixed(1)}}%`;
       cvEl.style.color = cv <= 36 ? 'var(--green)' : '#eab308';
@@ -806,8 +964,10 @@ def render_dashboard_html(
       const maxTs = pts.length ? new Date(pts[pts.length - 1].t).getTime() : 0;
       const mealPoints = new Array(pts.length).fill(null);
       const notePoints = new Array(pts.length).fill(null);
+      const labPoints = new Array(pts.length).fill(null);
       const mealMeta = new Array(pts.length).fill(null);
       const noteMeta = new Array(pts.length).fill(null);
+      const labMeta = new Array(pts.length).fill(null);
 
       function nearestIndex(tsMs) {{
         let bestIdx = 0;
@@ -833,6 +993,14 @@ def render_dashboard_html(
           notePoints[idx] = 1.9;
           noteMeta[idx] = ev;
         }}
+      }});
+
+      (DATA.labGlucose || []).forEach(lg => {{
+        const lgMs = new Date(lg.t).getTime();
+        if (pts.length === 0 || lgMs < minTs - 3600000 || lgMs > maxTs + 3600000) return;
+        const idx = nearestIndex(lgMs);
+        labPoints[idx] = lg.mmol;
+        labMeta[idx] = lg;
       }});
 
       const postMealHighlightPlugin = {{
@@ -916,6 +1084,17 @@ def render_dashboard_html(
               backgroundColor: '#a78bfa',
               borderColor: '#ede9fe',
               borderWidth: 1,
+            }},
+            {{
+              label: 'Lab Draw',
+              data: labPoints,
+              showLine: false,
+              pointStyle: 'rectRot',
+              pointRadius: 6,
+              pointHoverRadius: 8,
+              backgroundColor: '#a855f7',
+              borderColor: '#f3e8ff',
+              borderWidth: 1.5,
             }}
           ]
         }},
@@ -933,6 +1112,12 @@ def render_dashboard_html(
                   }}
                   if (ctx.datasetIndex === 2 && noteMeta[ctx.dataIndex]) {{
                     return noteMeta[ctx.dataIndex].notes;
+                  }}
+                  if (ctx.datasetIndex === 3 && labMeta[ctx.dataIndex]) {{
+                    const lg = labMeta[ctx.dataIndex];
+                    const dayPts = DATA.points.filter(p => p.day === lg.day);
+                    const dayAvg = dayPts.length ? (dayPts.reduce((a, p) => a + p.y, 0) / dayPts.length).toFixed(2) + ' mmol/L' : 'N/A';
+                    return [`Lab: ${{lg.mmol.toFixed(2)}} mmol/L (${{lg.mg_dl}} mg/dL)`, `Same-day CGM avg: ${{dayAvg}}`];
                   }}
                   return '';
                 }}
@@ -1211,6 +1396,216 @@ def render_dashboard_html(
 
     const initialRange = loadRangeState();
     applyRange(initialRange);
+    var hba1cChart = null;
+    var labGlucoseChart = null;
+    function renderLabResults(currentGmi, currentCgmAvg) {{
+      const labs = DATA.labHbA1c || [];
+      const glucs = DATA.labGlucose || [];
+
+      const hba1cEl = document.getElementById('lab-kpi-hba1c');
+      const hba1cDeltaEl = document.getElementById('lab-kpi-hba1c-delta');
+      const daysEl = document.getElementById('lab-kpi-days');
+      if (labs.length) {{
+        const last = labs[labs.length - 1];
+        hba1cEl.textContent = `${{last.a1c_pct.toFixed(1)}}% (${{Math.round(last.waarde)}} mmol/mol)`;
+        hba1cEl.style.color = last.a1c_pct < 7.0 ? 'var(--green)' : last.a1c_pct <= 8.0 ? '#eab308' : '#f97316';
+        const parts = [];
+        if (labs.length >= 2) {{
+          const prev = labs[labs.length - 2];
+          const dp = last.a1c_pct - prev.a1c_pct;
+          const dm = Math.round(last.waarde - prev.waarde);
+          parts.push(`vs. prev lab: ${{dp >= 0 ? '+' : ''}}${{dp.toFixed(1)}}% (${{dm >= 0 ? '+' : ''}}${{dm}} mmol/mol)`);
+        }}
+        if (Number.isFinite(currentGmi) && currentGmi > 0) {{
+          const dg = currentGmi - last.a1c_pct;
+          parts.push(`vs. Est. GMI (${{currentGmi.toFixed(1)}}%): ${{dg >= 0 ? '+' : ''}}${{dg.toFixed(1)}}%`);
+        }}
+        hba1cDeltaEl.textContent = parts.join(' · ') || `Drawn on ${{last.datum}}`;
+
+        const daysAgo = Math.max(0, Math.floor((Date.now() - new Date(last.datum + 'T00:00:00').getTime()) / 86400000));
+        daysEl.textContent = `Last lab: ${{daysAgo}} days ago`;
+        daysEl.style.color = daysAgo > 90 ? '#eab308' : 'var(--green)';
+      }} else {{
+        hba1cEl.textContent = '--';
+        hba1cDeltaEl.textContent = 'No lab HbA1c data';
+        daysEl.textContent = '--';
+      }}
+
+      const glucEl = document.getElementById('lab-kpi-glucose');
+      const glucSubEl = document.getElementById('lab-kpi-glucose-sub');
+      if (glucs.length) {{
+        const lastG = glucs[glucs.length - 1];
+        glucEl.textContent = `${{lastG.mmol.toFixed(2)}} mmol/L`;
+        glucEl.style.color = lastG.mmol < 3.9 ? 'var(--red)' : lastG.mmol <= 8.6 ? 'var(--green)' : lastG.mmol <= 10.2 ? '#eab308' : '#f97316';
+        const cgmStr = Number.isFinite(currentCgmAvg) && currentCgmAvg > 0 ? `${{currentCgmAvg.toFixed(2)}} mmol/L` : '--';
+        glucSubEl.textContent = `Drawn ${{lastG.day}} · Current CGM Avg: ${{cgmStr}}`;
+      }} else {{
+        glucEl.textContent = '--';
+        glucSubEl.textContent = 'No lab glucose data';
+      }}
+
+      // HbA1c Trend Chart
+      const hba1cBandPlugin = {{
+        id: 'hba1cBands',
+        beforeDatasetsDraw(chart) {{
+          const {{ ctx, chartArea, scales: {{ y }} }} = chart;
+          if (!chartArea || !y) return;
+          ctx.save();
+          const y53 = y.getPixelForValue(53);
+          const y64 = y.getPixelForValue(64);
+          ctx.fillStyle = 'rgba(34, 197, 94, 0.08)';
+          ctx.fillRect(chartArea.left, y53, chartArea.right - chartArea.left, chartArea.bottom - y53);
+          ctx.fillStyle = 'rgba(234, 179, 8, 0.08)';
+          ctx.fillRect(chartArea.left, y64, chartArea.right - chartArea.left, y53 - y64);
+          ctx.fillStyle = 'rgba(249, 115, 22, 0.08)';
+          ctx.fillRect(chartArea.left, chartArea.top, chartArea.right - chartArea.left, y64 - chartArea.top);
+          ctx.restore();
+        }}
+      }};
+      const hCanvas = document.getElementById('hba1cChart');
+      if (hCanvas) {{
+        if (hba1cChart) hba1cChart.destroy();
+        hba1cChart = new Chart(hCanvas, {{
+          type: 'line',
+          data: {{
+            labels: labs.map(l => l.datum),
+            datasets: [{{
+              label: 'HbA1c (mmol/mol)',
+              data: labs.map(l => l.waarde),
+              borderColor: '#38bdf8',
+              backgroundColor: 'rgba(56, 189, 248, 0.15)',
+              pointBackgroundColor: labs.map(l => l.a1c_pct < 7.0 ? '#22c55e' : l.a1c_pct <= 8.0 ? '#eab308' : '#f97316'),
+              pointRadius: 5,
+              tension: 0.2,
+            }}]
+          }},
+          options: {{
+            responsive: true,
+            plugins: {{
+              legend: {{ labels: {{ color: '#94a3b8' }} }},
+              tooltip: {{
+                callbacks: {{
+                  label: (ctx) => {{
+                    const l = labs[ctx.dataIndex];
+                    return `${{l.a1c_pct.toFixed(1)}}% (${{Math.round(l.waarde)}} mmol/mol) · eAG ${{l.eag_mmol.toFixed(1)}} mmol/L`;
+                  }}
+                }}
+              }}
+            }},
+            scales: {{
+              x: {{ ticks: {{ color: '#94a3b8' }}, grid: {{ color: '#1e293b' }} }},
+              y: {{ suggestedMin: 30, suggestedMax: 90, ticks: {{ color: '#94a3b8' }}, grid: {{ color: '#334155' }} }}
+            }}
+          }},
+          plugins: [hba1cBandPlugin]
+        }});
+      }}
+
+      // Lab Glucose History Chart
+      const lgBandPlugin = {{
+        id: 'labGlucoseBands',
+        beforeDatasetsDraw(chart) {{
+          const {{ ctx, chartArea, scales: {{ y }} }} = chart;
+          if (!chartArea || !y) return;
+          ctx.save();
+          const y39 = y.getPixelForValue(3.9);
+          const y86 = y.getPixelForValue(8.6);
+          const y102 = y.getPixelForValue(10.2);
+          ctx.fillStyle = 'rgba(239, 68, 68, 0.08)';
+          ctx.fillRect(chartArea.left, y39, chartArea.right - chartArea.left, chartArea.bottom - y39);
+          ctx.fillStyle = 'rgba(34, 197, 94, 0.08)';
+          ctx.fillRect(chartArea.left, y86, chartArea.right - chartArea.left, y39 - y86);
+          ctx.fillStyle = 'rgba(234, 179, 8, 0.08)';
+          ctx.fillRect(chartArea.left, y102, chartArea.right - chartArea.left, y86 - y102);
+          ctx.fillStyle = 'rgba(249, 115, 22, 0.08)';
+          ctx.fillRect(chartArea.left, chartArea.top, chartArea.right - chartArea.left, y102 - chartArea.top);
+          ctx.restore();
+        }}
+      }};
+      const lgCanvas = document.getElementById('labGlucoseChart');
+      if (lgCanvas) {{
+        if (labGlucoseChart) labGlucoseChart.destroy();
+        labGlucoseChart = new Chart(lgCanvas, {{
+          type: 'line',
+          data: {{
+            labels: glucs.map(g => g.day),
+            datasets: [{{
+              label: 'Lab Glucose (mmol/L)',
+              data: glucs.map(g => g.mmol),
+              borderColor: '#a855f7',
+              backgroundColor: 'rgba(168, 85, 247, 0.15)',
+              pointBackgroundColor: glucs.map(g => g.mmol < 3.9 ? '#ef4444' : g.mmol <= 8.6 ? '#22c55e' : g.mmol <= 10.2 ? '#eab308' : '#f97316'),
+              pointRadius: 5,
+              tension: 0.2,
+            }}]
+          }},
+          options: {{
+            responsive: true,
+            plugins: {{
+              legend: {{ labels: {{ color: '#94a3b8' }} }},
+              tooltip: {{
+                callbacks: {{
+                  label: (ctx) => {{
+                    const g = glucs[ctx.dataIndex];
+                    return `${{g.mmol.toFixed(2)}} mmol/L (${{g.mg_dl}} mg/dL)`;
+                  }}
+                }}
+              }}
+            }},
+            scales: {{
+              x: {{ ticks: {{ color: '#94a3b8' }}, grid: {{ color: '#1e293b' }} }},
+              y: {{ suggestedMin: 3, suggestedMax: 16, ticks: {{ color: '#94a3b8' }}, grid: {{ color: '#334155' }} }}
+            }}
+          }},
+          plugins: [lgBandPlugin]
+        }});
+      }}
+
+      // Comparison Table
+      const tbody = document.getElementById('lab-comparison-body');
+      if (tbody) {{
+        if (!labs.length) {{
+          tbody.innerHTML = '<tr><td colspan="6" style="color:var(--muted);">No lab HbA1c records loaded.</td></tr>';
+        }} else {{
+          const glucByDay = new Map();
+          glucs.forEach(g => glucByDay.set(g.day, g.mmol));
+          tbody.innerHTML = labs.slice().reverse().map(l => {{
+            const lg = glucByDay.has(l.datum) ? `${{glucByDay.get(l.datum).toFixed(2)}} mmol/L` : '--';
+            const p14 = l.prior_14d_gmi != null ? `${{l.prior_14d_gmi.toFixed(2)}}% (${{l.prior_14d_active_pct}}% active)` : `N/A (${{l.prior_14d_active_pct}}% active)`;
+            const diverge = l.prior_14d_gmi != null && Math.abs(l.a1c_pct - l.prior_14d_gmi) >= 0.5;
+            const note = diverge
+              ? '<span class="lab-badge" style="background:rgba(234,179,8,0.2);color:#eab308;" title="Lab A1C and 14d CGM GMI diverge — possible causes include red blood cell lifespan, iron deficiency, anemia, or acute glucose swings.">Divergence</span>'
+              : '<span style="color:var(--muted);">--</span>';
+            return `<tr>
+              <td>${{l.datum}}</td>
+              <td>${{l.a1c_pct.toFixed(1)}}% (${{Math.round(l.waarde)}} mmol/mol)</td>
+              <td>${{l.eag_mmol.toFixed(1)}} mmol/L</td>
+              <td>${{lg}}</td>
+              <td>${{p14}}</td>
+              <td>${{note}}</td>
+            </tr>`;
+          }}).join('');
+        }}
+      }}
+    }}
+
+    function applyView(view) {{
+      const target = view === 'labs' ? 'labs' : 'overview';
+      document.querySelectorAll('.nav-tab').forEach(b => b.classList.toggle('active', b.dataset.view === target));
+      document.getElementById('view-overview').style.display = target === 'overview' ? '' : 'none';
+      document.getElementById('view-labs').style.display = target === 'labs' ? '' : 'none';
+      try {{ localStorage.setItem('llu_active_view', target); }} catch (e) {{}}
+    }}
+
+    document.querySelectorAll('.nav-tab').forEach(btn => {{
+      btn.addEventListener('click', () => applyView(btn.dataset.view));
+    }});
+
+    try {{
+      const savedView = localStorage.getItem('llu_active_view');
+      if (savedView) applyView(savedView);
+    }} catch (e) {{}}
+
     document.getElementById('agp-toggle')?.addEventListener('change', () => {{
       const activeRange = document.querySelector('.controls button.active')?.dataset.range || '24h';
       renderCharts(activeRange);
@@ -1225,6 +1620,8 @@ def generate_dashboard(
     input_path: Path | None,
     output_path: Path,
     demo: bool = False,
+    labworks_path: Path | None = None,
+    hba1c_path: Path | None = None,
 ) -> dict[str, Any]:
     """Read glucose data, compute stats, and write the HTML dashboard."""
     if demo:
@@ -1239,8 +1636,21 @@ def generate_dashboard(
             readings = generate_demo_readings()
             events = []
 
+    lw_file = resolve_data_file(labworks_path, LABWORKS_CANDIDATES, LABWORKS_CACHE_PATH)
+    lab_glucose = parse_lab_glucose(lw_file) if lw_file else []
+
+    hba1c_file = resolve_data_file(hba1c_path, HBA1C_CANDIDATES, HBA1C_CACHE_PATH)
+    lab_hba1c = parse_lab_hba1c(hba1c_file) if hba1c_file else []
+
     stats = compute_stats(readings)
-    html = render_dashboard_html(readings, stats, source_label, events=events)
+    html = render_dashboard_html(
+        readings,
+        stats,
+        source_label,
+        events=events,
+        lab_glucose=lab_glucose,
+        lab_hba1c=lab_hba1c,
+    )
     output_path.write_text(html, encoding="utf-8")
     return {
         "stats": stats,
@@ -1324,6 +1734,8 @@ def serve_dashboard(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Generate interactive LibreLinkUp glucose dashboard.")
     parser.add_argument("--input", type=Path, default=None, help="Optional path to glucose.jsonl/json1")
+    parser.add_argument("--labworks", type=Path, default=None, help="Optional path to labworks.json/jsonl")
+    parser.add_argument("--hba1c", type=Path, default=None, help="Optional path to hba1c.json")
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help="Output HTML path")
     parser.add_argument("--demo", action="store_true", help="Force demo data")
     parser.add_argument("--open", action="store_true", help="Open generated dashboard in browser")
@@ -1351,7 +1763,13 @@ def main() -> None:
         )
         return
 
-    result = generate_dashboard(args.input, args.output, demo=args.demo)
+    result = generate_dashboard(
+        args.input,
+        args.output,
+        demo=args.demo,
+        labworks_path=args.labworks,
+        hba1c_path=args.hba1c,
+    )
     stats = result["stats"]
     print(
         f"Generated {args.output} ({stats['count']} readings, {result['events_count']} events, "
