@@ -1,12 +1,16 @@
 # HANDOFF.md
 
 ## Completed
-- Fixed time frame switching in `dashboard.py`: destroyed existing `hba1cChart` and `labGlucoseChart` instances via `Chart.getChart(...)?.destroy()` before re-rendering, added `input`/`change` listeners on `#custom-range-val` and `#custom-range-unit`, and disabled Chart.js transition animations (`animation: false`) for instant updates.
-- Added responsive multi-column chart layouts in `dashboard.py`: `.chart-grid` (2 columns at `>= 1100px`) for Lab Results charts, and `.overview-charts-grid` (2 columns at `>= 1100px` with `.glucose-curve-card` full-width capped at `max-width: 1920px`; 3 columns side-by-side at `>= 1920px`).
-- Verified `python3 dashboard.py`, `python3 -m unittest discover -s tests` (5 tests passing), and restarted `librelinkup-monitor.service`.
+- Implemented CGM Dashboard Polish Checklist in `dashboard.py`:
+  - Est. GMI reliability indicator (`Preliminary: needs 14d & ≥70% active` when `< 14d` or `< 70%` active).
+  - Episodes (≥15 min) Low count colored green when `0 Low` and red only when `>= 1`.
+  - Merged overlapping 2-hour post-meal shaded windows into a single flat-opacity band while keeping meal marker lines distinct.
+  - Added Lab Glucose History tooltip note clarifying `8.6 / 10.2 mmol/L` average-glucose cutoffs vs. fasting/post-meal venous draws.
+  - Added global `mmol/L | mg/dL` header toggle (`1 mmol/L = 18.0182 mg/dL`) persisted in `localStorage` and wired to `applyRange`.
+- Verified `python3 dashboard.py` and `python3 -m unittest discover -s tests` (5 tests passing).
 
 ## Current State
-- `dashboard.py` has uncommitted changes from this session (all tests passing and service restarted).
+- `dashboard.py` has uncommitted changes from this session (all 5 tests passing).
 
 ## Next Step
 - Commit `dashboard.py` changes if ready, then continue Milestone 2: build the CLI summary script for daily/weekly stats (TIR, average glucose, estimated GMI, CV%, min/max) using `TASKS.md` and `dashboard.py` as reference.
