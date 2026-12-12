@@ -1068,24 +1068,45 @@ def render_dashboard_html(
         plugins: [targetBandPlugin]
       }});
 
-      const alwaysInTarget = [];
-      const alwaysAboveTarget = [];
-      hourBuckets.forEach((arr, h) => {{
-        if (!arr.length) return;
-        const label = `${{String(h).padStart(2, '0')}}:00–${{String(h).padStart(2, '0')}}:59`;
-        if (arr.every(v => v >= TARGET_LOW && v <= TARGET_HIGH)) {{
-          alwaysInTarget.push(label);
-        }} else if (arr.every(v => v > TARGET_HIGH)) {{
-          alwaysAboveTarget.push(label);
-        }}
-      }});
       const patternsEl = document.getElementById('hourly-patterns');
+      const rangeHours = range === 'custom' ? getCustomHours() : RANGE_HOURS[range];
+      const isSingleDay = range === '24h' || (rangeHours && rangeHours <= 24);
       if (patternsEl) {{
-        const inText = alwaysInTarget.length ? alwaysInTarget.join(', ') : 'None';
-        const aboveText = alwaysAboveTarget.length ? alwaysAboveTarget.join(', ') : 'None';
-        patternsEl.innerHTML =
-          `<span><strong style="color:var(--green)">Always in Target (3.9–10.0):</strong> ${{inText}}</span>` +
-          `<span><strong style="color:#eab308">Always Above Target (&gt;10.0):</strong> ${{aboveText}}</span>`;
+        if (isSingleDay) {{
+          patternsEl.style.display = 'none';
+          patternsEl.innerHTML = '';
+        }} else {{
+          const formatHourSpans = (hours) => {{
+            if (!hours.length) return 'None';
+            const spans = [];
+            let start = hours[0];
+            let end = hours[0];
+            for (let i = 1; i < hours.length; i++) {{
+              if (hours[i] === end + 1) {{
+                end = hours[i];
+              }} else {{
+                spans.push(`${{String(start).padStart(2, '0')}}:00–${{String(end).padStart(2, '0')}}:59`);
+                start = end = hours[i];
+              }}
+            }}
+            spans.push(`${{String(start).padStart(2, '0')}}:00–${{String(end).padStart(2, '0')}}:59`);
+            return spans.join(', ');
+          }};
+          const alwaysInTarget = [];
+          const alwaysAboveTarget = [];
+          hourBuckets.forEach((arr, h) => {{
+            if (!arr.length) return;
+            if (arr.every(v => v >= TARGET_LOW && v <= TARGET_HIGH)) {{
+              alwaysInTarget.push(h);
+            }} else if (arr.every(v => v > TARGET_HIGH)) {{
+              alwaysAboveTarget.push(h);
+            }}
+          }});
+          patternsEl.style.display = 'flex';
+          patternsEl.innerHTML =
+            `<span><strong style="color:var(--green)">Always in Target (3.9–10.0):</strong> ${{formatHourSpans(alwaysInTarget)}}</span>` +
+            `<span><strong style="color:#eab308">Always Above Target (&gt;10.0):</strong> ${{formatHourSpans(alwaysAboveTarget)}}</span>`;
+        }}
       }}
     }}
 
