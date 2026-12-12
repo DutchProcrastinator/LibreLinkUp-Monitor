@@ -1088,50 +1088,44 @@ def render_dashboard_html(
       const pts = filterPoints(range);
       updateKPIs(pts);
 
-      const labels = pts.map(p => new Date(p.t).toLocaleString([], {{ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }}));
-      const values = pts.map(p => toDisplayVal(p.y));
+      const values = pts.map(p => ({{ x: new Date(p.t).getTime(), y: toDisplayVal(p.y) }}));
 
       const minTs = pts.length ? new Date(pts[0].t).getTime() : 0;
       const maxTs = pts.length ? new Date(pts[pts.length - 1].t).getTime() : 0;
-      const mealPoints = new Array(pts.length).fill(null);
-      const notePoints = new Array(pts.length).fill(null);
-      const labPoints = new Array(pts.length).fill(null);
-      const mealMeta = new Array(pts.length).fill(null);
-      const noteMeta = new Array(pts.length).fill(null);
-      const labMeta = new Array(pts.length).fill(null);
+      const rangeHours = range === 'custom' ? getCustomHours() : RANGE_HOURS[range];
+      const xMax = maxTs || Date.now();
+      const xMin = rangeHours ? xMax - rangeHours * 3600000 : minTs;
 
-      function nearestIndex(tsMs) {{
-        let bestIdx = 0;
-        let bestDiff = Infinity;
-        for (let i = 0; i < pts.length; i++) {{
-          const diff = Math.abs(new Date(pts[i].t).getTime() - tsMs);
-          if (diff < bestDiff) {{ bestDiff = diff; bestIdx = i; }}
-        }}
-        return bestIdx;
-      }}
+      const mealPoints = [];
+      const notePoints = [];
+      const labPoints = [];
+      const mealMeta = [];
+      const noteMeta = [];
+      const labMeta = [];
 
       const mealWindows = [];
       (DATA.events || []).forEach(ev => {{
         const evMs = new Date(ev.t).getTime();
-        if (pts.length === 0 || evMs < minTs - 3600000 || evMs > maxTs + 3600000) return;
-        const idx = nearestIndex(evMs);
+        if (pts.length === 0 || evMs < xMin - 2 * 3600000 || evMs > xMax + 3600000) return;
         if (ev.type === 5) {{
-          mealPoints[idx] = toDisplayVal(2.3);
-          mealMeta[idx] = ev;
-          const endIdx = nearestIndex(Math.min(maxTs, evMs + 2 * 3600000));
-          mealWindows.push({{ startIdx: idx, endIdx: Math.max(idx, endIdx) }});
+          if (evMs >= xMin && evMs <= xMax) {{
+            mealPoints.push({{ x: evMs, y: toDisplayVal(2.3) }});
+            mealMeta.push(ev);
+          }}
+          mealWindows.push({{ startMs: evMs, endMs: evMs + 2 * 3600000 }});
         }} else if (ev.type === 6) {{
-          notePoints[idx] = 1.9;
-          noteMeta[idx] = ev;
+          if (evMs >= xMin && evMs <= xMax) {{
+            notePoints.push({{ x: evMs, y: 1.9 }});
+            noteMeta.push(ev);
+          }}
         }}
       }});
 
       (DATA.labGlucose || []).forEach(lg => {{
         const lgMs = new Date(lg.t).getTime();
-        if (pts.length === 0 || lgMs < minTs - 3600000 || lgMs > maxTs + 3600000) return;
-        const idx = nearestIndex(lgMs);
-        labPoints[idx] = toDisplayVal(lg.mmol);
-        labMeta[idx] = lg;
+        if (pts.length === 0 || lgMs < xMin || lgMs > xMax) return;
+        labPoints.push({{ x: lgMs, y: toDisplayVal(lg.mmol) }});
+        labMeta.push(lg);
       }});
 
       const postMealHighlightPlugin = {{
@@ -1140,15 +1134,13 @@ def render_dashboard_html(
           if (!mealWindows.length) return;
           const {{ ctx, chartArea, scales: {{ x }} }} = chart;
           if (!chartArea || !x) return;
-          const mealMetaDs = chart.getDatasetMeta(1);
           const intervals = [];
           mealWindows.forEach(w => {{
-            const pt1 = mealMetaDs && mealMetaDs.data && mealMetaDs.data[w.startIdx];
-            const pt2 = mealMetaDs && mealMetaDs.data && mealMetaDs.data[w.endIdx];
-            const x1 = (pt1 && Number.isFinite(pt1.x)) ? pt1.x : x.getPixelForValue(w.startIdx);
-            const x2Raw = (pt2 && Number.isFinite(pt2.x)) ? pt2.x : x.getPixelForValue(w.endIdx);
-            if (!Number.isFinite(x1) || !Number.isFinite(x2Raw)) return;
-            intervals.push({{ x1, x2: x1 + Math.max(8, x2Raw - x1) }});
+            const x1 = Math.max(chartArea.left, Math.min(chartArea.right, x.getPixelForValue(w.startMs)));
+            const x2 = Math.max(chartArea.left, Math.min(chartArea.right, x.getPixelForValue(w.endMs)));
+            if (Number.isFinite(x1) && Number.isFinite(x2) && x2 > x1) {{
+              intervals.push({{ x1, x2 }});
+            }}
           }});
           if (!intervals.length) return;
           intervals.sort((a, b) => a.x1 - b.x1);
@@ -1163,9 +1155,9 @@ def render_dashboard_html(
           }}
           ctx.save();
           merged.forEach(m => {{
-            ctx.fillStyle = 'rgba(245, 158, 11, 0.22)';
+            ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
             ctx.fillRect(m.x1, chartArea.top, m.x2 - m.x1, chartArea.bottom - chartArea.top);
-            ctx.strokeStyle = 'rgba(245, 158, 11, 0.55)';
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
             ctx.lineWidth = 1;
             ctx.setLineDash([4, 4]);
             ctx.beginPath();
@@ -1174,7 +1166,7 @@ def render_dashboard_html(
             ctx.stroke();
           }});
           intervals.forEach(iv => {{
-            ctx.strokeStyle = 'rgba(245, 158, 11, 0.85)';
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.6)';
             ctx.lineWidth = 2;
             ctx.setLineDash([]);
             ctx.beginPath();
@@ -1190,7 +1182,6 @@ def render_dashboard_html(
       glucoseChart = new Chart(document.getElementById('glucoseChart'), {{
         type: 'line',
         data: {{
-          labels,
           datasets: [
             {{
               label: `Glucose (${{unitLabel()}})`,
@@ -1252,6 +1243,7 @@ def render_dashboard_html(
             legend: {{ labels: {{ color: '#94a3b8' }} }},
             tooltip: {{
               callbacks: {{
+                title: (items) => items.length ? new Date(items[0].parsed.x).toLocaleString([], {{ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }}) : '',
                 afterLabel: (ctx) => {{
                   if (ctx.datasetIndex === 1 && mealMeta[ctx.dataIndex]) {{
                     const m = mealMeta[ctx.dataIndex];
@@ -1273,7 +1265,22 @@ def render_dashboard_html(
             }}
           }},
           scales: {{
-            x: {{ ticks: {{ color: '#94a3b8', maxTicksLimit: 10 }}, grid: {{ color: '#1e293b' }} }},
+            x: {{
+              type: 'linear',
+              min: xMin || undefined,
+              max: xMax || undefined,
+              ticks: {{
+                color: '#94a3b8',
+                maxTicksLimit: 10,
+                callback: (val) => {{
+                  const d = new Date(val);
+                  return (rangeHours && rangeHours <= 24)
+                    ? d.toLocaleTimeString([], {{ hour: '2-digit', minute: '2-digit' }})
+                    : d.toLocaleString([], {{ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }});
+                }}
+              }},
+              grid: {{ color: '#1e293b' }}
+            }},
             y: {{ min: 1.5, suggestedMax: 14, ticks: {{ color: '#94a3b8' }}, grid: {{ color: '#334155' }} }}
           }}
         }},
