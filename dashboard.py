@@ -33,6 +33,7 @@ from labworks import (
 )
 
 TARGET_LOW_MMOL = 3.9
+DEFAULT_MEALS_PATH = Path(__file__).resolve().parent / "meals.jsonl"
 TARGET_HIGH_MMOL = 10.0
 MG_DL_PER_MMOL = 18.0182
 CACHE_PATH = Path(".cache") / "glucose_last.jsonl"
@@ -208,6 +209,40 @@ def parse_glucose_jsonl(path: Path) -> tuple[list[GlucoseReading], list[EventMar
 
     readings.sort(key=lambda r: r.timestamp)
     events.sort(key=lambda e: e.timestamp)
+    return readings, events
+
+
+def parse_custom_meals_jsonl(path: Path) -> list[EventMarker]:
+    """Read custom meals from meals.jsonl into EventMarker(record_type=5) items."""
+    if not path.exists():
+        return []
+    meals: list[EventMarker] = []
+    with path.open("r", encoding="utf-8") as handle:
+        for line in handle:
+            text = line.strip()
+            if not text:
+                continue
+            try:
+                record = json.loads(text)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(record, dict):
+                continue
+            ts = _parse_timestamp(record)
+            if ts is None:
+                continue
+            food = str(record.get("food") or "").strip()
+            carbs_raw = record.get("carbs_grams")
+            carbs_grams = float(carbs_raw) if carbs_raw is not None else None
+            meals.append(
+                EventMarker(
+                    timestamp=ts,
+                    record_type=5,
+                    notes=food,
+                    carbs_grams=carbs_grams,
+                )
+            )
+    return meals
     return readings, events
 
 
@@ -488,6 +523,48 @@ def render_dashboard_html(
       padding: 20px;
       margin-bottom: 24px;
     }}
+    .chart-grid {{
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 24px;
+      margin-bottom: 24px;
+    }}
+    @media (min-width: 1100px) {{
+      .chart-grid {{
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }}
+    }}
+    .chart-grid .chart-card {{
+      margin-bottom: 0;
+    }}
+    .glucose-curve-card {{
+      max-width: 1920px;
+    }}
+    .overview-charts-grid {{
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 24px;
+      margin-bottom: 24px;
+    }}
+    .overview-charts-grid .chart-card {{
+      margin-bottom: 0;
+    }}
+    @media (min-width: 1100px) {{
+      .overview-charts-grid {{
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }}
+      .overview-charts-grid .glucose-curve-card {{
+        grid-column: 1 / -1;
+      }}
+    }}
+    @media (min-width: 1920px) {{
+      .overview-charts-grid {{
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }}
+      .overview-charts-grid .glucose-curve-card {{
+        grid-column: auto;
+      }}
+    }}
     .chart-title {{ font-size: 1rem; font-weight: 600; margin-bottom: 12px; }}
     canvas {{ max-height: 360px; }}
     .modal-backdrop {{
@@ -601,7 +678,14 @@ def render_dashboard_html(
   <div class="container">
     <header>
       <h1>LibreLinkUp Monitor</h1>
-      <div class="source-badge">Source: {source_label}</div>
+      <div style="display:flex; align-items:center; gap:0.75rem;">
+        <button type="button" id="open-meal-modal" style="border:1px solid var(--border); border-radius:999px; background:var(--card); color:var(--text); font-weight:600; padding:0.25rem 0.75rem; font-size:0.8rem; cursor:pointer;">+ Add Meal</button>
+        <div class="unit-toggle" role="group" aria-label="Glucose unit" style="display:inline-flex; border:1px solid var(--border); border-radius:999px; overflow:hidden; background:var(--card);">
+          <button type="button" class="unit-btn active" data-unit="mmol" style="border:none; background:var(--accent); color:#0f172a; font-weight:600; padding:0.25rem 0.65rem; font-size:0.8rem; cursor:pointer;">mmol/L</button>
+          <button type="button" class="unit-btn" data-unit="mgdl" style="border:none; background:transparent; color:var(--muted); font-weight:600; padding:0.25rem 0.65rem; font-size:0.8rem; cursor:pointer;">mg/dL</button>
+        </div>
+        <div class="source-badge">Source: {source_label}</div>
+      </div>
     </header>
 
     <div class="nav-tabs">
@@ -664,6 +748,7 @@ def render_dashboard_html(
       <div class="card">
         <div class="kpi-label" title="Estimates what your lab A1C would be if your current glucose levels continued for the next 30 days. Most adults target <7.0%, though GMI and lab A1C can differ—and a low GMI is only favorable when not driven by frequent lows. Colors: Green <7.0% | Yellow 7.0%–8.0% | Orange >8.0%.">Est. GMI (HbA1c)</div>
         <div class="kpi-value" id="kpi-gmi">{stats["gmi_pct"]}%</div>
+        <div class="kpi-sub" id="kpi-gmi-reliability" style="color: var(--muted);"></div>
         <div class="kpi-sub">3.31 + 0.02392 × mg/dL</div>
         <div class="kpi-sub" id="kpi-gmi-lab-delta" title="Lab A1C reflects ~2-3 months of glycemia; GMI reflects the selected CGM window (most reliable at 14 days with >= 70% active sensor time)."></div>
       </div>
@@ -684,26 +769,28 @@ def render_dashboard_html(
       </div>
     </div>
 
-    <div class="chart-card">
-      <div class="chart-title">Glucose Curve (mmol/L) with Target Band (3.9–10.0)</div>
-      <canvas id="glucoseChart"></canvas>
-    </div>
-
-    <div class="chart-card">
-      <div class="chart-title" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-        <span>24-Hour Overlay</span>
-        <label style="font-size:0.8rem;font-weight:400;color:var(--muted);cursor:pointer;display:flex;align-items:center;gap:6px;">
-          <input type="checkbox" id="agp-toggle" />
-          AGP Median &amp; IQR (25th–75th)
-        </label>
+    <div class="overview-charts-grid">
+      <div class="chart-card glucose-curve-card">
+        <div class="chart-title">Glucose Curve (mmol/L) with Target Band (3.9–10.0)</div>
+        <canvas id="glucoseChart"></canvas>
       </div>
-      <canvas id="overlayChart"></canvas>
-    </div>
 
-    <div class="chart-card">
-      <div class="chart-title">Average Glucose by Hour (mmol/L)</div>
-      <canvas id="hourlyAvgChart"></canvas>
-      <div id="hourly-patterns" style="margin-top:12px;font-size:0.85rem;color:var(--muted);display:flex;flex-wrap:wrap;gap:16px;"></div>
+      <div class="chart-card">
+        <div class="chart-title" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <span>24-Hour Overlay</span>
+          <label style="font-size:0.8rem;font-weight:400;color:var(--muted);cursor:pointer;display:flex;align-items:center;gap:6px;">
+            <input type="checkbox" id="agp-toggle" />
+            AGP Median &amp; IQR (25th–75th)
+          </label>
+        </div>
+        <canvas id="overlayChart"></canvas>
+      </div>
+
+      <div class="chart-card">
+        <div class="chart-title">Average Glucose by Hour (mmol/L)</div>
+        <canvas id="hourlyAvgChart"></canvas>
+        <div id="hourly-patterns" style="margin-top:12px;font-size:0.85rem;color:var(--muted);display:flex;flex-wrap:wrap;gap:16px;"></div>
+      </div>
     </div>
     </div><!-- /#view-overview -->
 
@@ -726,14 +813,16 @@ def render_dashboard_html(
         </div>
       </div>
 
-      <div class="chart-card">
-        <div class="chart-title">HbA1c Trend (All Historical Draws)</div>
-        <canvas id="hba1cChart"></canvas>
-      </div>
+      <div class="chart-grid">
+        <div class="chart-card">
+          <div class="chart-title">HbA1c Trend (All Historical Draws)</div>
+          <canvas id="hba1cChart"></canvas>
+        </div>
 
-      <div class="chart-card">
-        <div class="chart-title">Lab Glucose History (All Historical Draws)</div>
-        <canvas id="labGlucoseChart"></canvas>
+        <div class="chart-card">
+          <div class="chart-title">Lab Glucose History (All Historical Draws)</div>
+          <canvas id="labGlucoseChart"></canvas>
+        </div>
       </div>
 
       <div class="chart-card">
@@ -785,14 +874,46 @@ def render_dashboard_html(
     const DATA = {payload};
     const TARGET_LOW = {TARGET_LOW_MMOL};
     const TARGET_HIGH = {TARGET_HIGH_MMOL};
+    const MGDL_FACTOR = 18.0182;
+    let currentUnit = (typeof localStorage !== 'undefined' && localStorage.getItem('cgm_unit')) || 'mmol';
+
+    function toDisplayVal(mmol) {{
+      return currentUnit === 'mgdl' ? mmol * MGDL_FACTOR : mmol;
+    }}
+    function fmtVal(mmol, decimals = 1) {{
+      return currentUnit === 'mgdl' ? Math.round(mmol * MGDL_FACTOR).toString() : mmol.toFixed(decimals);
+    }}
+    function unitLabel() {{
+      return currentUnit === 'mgdl' ? 'mg/dL' : 'mmol/L';
+    }}
+    function updateUnitLabels() {{
+      const isMgdl = currentUnit === 'mgdl';
+      const tirLabel = document.querySelector('#kpi-tir')?.previousElementSibling;
+      if (tirLabel) tirLabel.textContent = isMgdl ? 'Time in Range (70–180)' : 'Time in Range (3.9–10.0)';
+      const curveTitle = document.querySelector('.glucose-curve-card .chart-title');
+      if (curveTitle) curveTitle.textContent = isMgdl
+        ? 'Glucose Curve (mg/dL) with Target Band (70–180)'
+        : 'Glucose Curve (mmol/L) with Target Band (3.9–10.0)';
+      document.querySelectorAll('.chart-title').forEach(el => {{
+        if (el.textContent.startsWith('Average Glucose by Hour')) {{
+          el.textContent = isMgdl ? 'Average Glucose by Hour (mg/dL)' : 'Average Glucose by Hour (mmol/L)';
+        }}
+      }});
+      document.querySelectorAll('.unit-btn').forEach(btn => {{
+        const active = btn.dataset.unit === currentUnit;
+        btn.classList.toggle('active', active);
+        btn.style.background = active ? 'var(--accent)' : 'transparent';
+        btn.style.color = active ? '#0f172a' : 'var(--muted)';
+      }});
+    }}
 
     const targetBandPlugin = {{
       id: 'targetBand',
       beforeDatasetsDraw(chart) {{
         const {{ ctx, chartArea, scales }} = chart;
         if (!chartArea || !scales.y) return;
-        const yTop = scales.y.getPixelForValue(TARGET_HIGH);
-        const yBottom = scales.y.getPixelForValue(TARGET_LOW);
+        const yTop = scales.y.getPixelForValue(toDisplayVal(TARGET_HIGH));
+        const yBottom = scales.y.getPixelForValue(toDisplayVal(TARGET_LOW));
         ctx.save();
         ctx.fillStyle = 'rgba(34, 197, 94, 0.12)';
         ctx.fillRect(chartArea.left, yTop, chartArea.right - chartArea.left, yBottom - yTop);
@@ -877,14 +998,15 @@ def render_dashboard_html(
           const rate = (pLast.y - pPrev.y) / dtMin;
           const arrow = rate >= 0.11 ? '↑↑' : rate >= 0.06 ? '↑' : rate > 0.02 ? '↗' : rate >= -0.02 ? '→' : rate > -0.06 ? '↘' : rate > -0.11 ? '↓' : '↓↓';
           const latestEl = document.getElementById('kpi-latest');
-          latestEl.textContent = `${{pLast.y.toFixed(1)}} mmol/L ${{arrow}}`;
+          latestEl.textContent = `${{fmtVal(pLast.y, 1)}} ${{unitLabel()}} ${{arrow}}`;
           const sign = rate >= 0 ? '+' : '';
+          const rateStr = currentUnit === 'mgdl' ? (rate * MGDL_FACTOR).toFixed(1) : rate.toFixed(2);
           const timeStr = new Date(pLast.t).toLocaleTimeString([], {{ hour: '2-digit', minute: '2-digit' }});
-          document.getElementById('kpi-latest-time').textContent = `at ${{timeStr}} · ${{sign}}${{rate.toFixed(2)}} mmol/L/min`;
+          document.getElementById('kpi-latest-time').textContent = `at ${{timeStr}} · ${{sign}}${{rateStr}} ${{unitLabel()}}/min`;
         }}
       }}
       const avgEl = document.getElementById('kpi-avg');
-      avgEl.textContent = `${{avg.toFixed(2)}} mmol/L`;
+      avgEl.textContent = `${{fmtVal(avg, 2)}} ${{unitLabel()}}`;
       avgEl.style.color = avg < 3.9 ? 'var(--red)' : avg <= 8.6 ? 'var(--green)' : avg <= 10.2 ? '#eab308' : '#f97316';
       const expectedReadings = spanMs > 0 ? Math.max(1, Math.round(spanMs / (5 * 60000)) + 1) : n;
       const activePct = Math.min(100, Math.round((n / expectedReadings) * 100));
@@ -892,7 +1014,14 @@ def render_dashboard_html(
       document.getElementById('kpi-count').innerHTML = `${{n}} readings · <span style="color:${{activeColor}}" title="Active Sensor Time (target ≥70%)">${{activePct}}% active</span>`;
       const gmiEl = document.getElementById('kpi-gmi');
       gmiEl.textContent = `${{gmi.toFixed(2)}}%`;
-      gmiEl.style.color = gmi < 7.0 ? 'var(--green)' : gmi <= 8.0 ? '#eab308' : '#f97316';
+      const isGmiPreliminary = (spanMs / 86400000) < 14 || activePct < 70;
+      gmiEl.style.color = isGmiPreliminary
+        ? 'var(--muted)'
+        : (gmi < 7.0 ? 'var(--green)' : gmi <= 8.0 ? '#eab308' : '#f97316');
+      const gmiRelEl = document.getElementById('kpi-gmi-reliability');
+      if (gmiRelEl) {{
+        gmiRelEl.textContent = isGmiPreliminary ? 'Preliminary: needs 14d & ≥70% active' : '';
+      }}
       const gmiLabDeltaEl = document.getElementById('kpi-gmi-lab-delta');
       if (gmiLabDeltaEl) {{
         const labs = DATA.labHbA1c || [];
@@ -913,7 +1042,7 @@ def render_dashboard_html(
       const cvEl = document.getElementById('kpi-cv');
       cvEl.textContent = `${{cv.toFixed(1)}}%`;
       cvEl.style.color = cv <= 36 ? 'var(--green)' : '#eab308';
-      document.getElementById('kpi-minmax').textContent = `Min ${{Math.min(...vals).toFixed(2)}} · Max ${{Math.max(...vals).toFixed(2)}}`;
+      document.getElementById('kpi-minmax').textContent = `Min ${{fmtVal(Math.min(...vals), 2)}} · Max ${{fmtVal(Math.max(...vals), 2)}}`;
 
       // Day (06:00-22:00) vs Night (22:00-06:00) split
       const dayPts = pts.filter(p => {{ const h = new Date(p.t).getHours(); return h >= 6 && h < 22; }});
@@ -922,7 +1051,7 @@ def render_dashboard_html(
         if (!arr.length) return '--';
         const inR = arr.filter(p => p.y >= TARGET_LOW && p.y <= TARGET_HIGH).length / arr.length * 100;
         const m = arr.reduce((a, p) => a + p.y, 0) / arr.length;
-        return `${{inR.toFixed(0)}}% (${{m.toFixed(1)}})`;
+        return `${{inR.toFixed(0)}}% (${{fmtVal(m, 1)}})`;
       }};
       document.getElementById('kpi-daynight').innerHTML = `Day: ${{calcSplit(dayPts)}}<br>Night: ${{calcSplit(nightPts)}}`;
 
@@ -950,15 +1079,17 @@ def render_dashboard_html(
       }};
       const lowEps = countEpisodes(v => v < TARGET_LOW);
       const highEps = countEpisodes(v => v > TARGET_HIGH);
-      document.getElementById('kpi-episodes').innerHTML = `<span style="color:var(--red)">${{lowEps}} Low</span> · <span style="color:#eab308">${{highEps}} High</span>`;
+      const lowColor = lowEps >= 1 ? 'var(--red)' : 'var(--green)';
+      document.getElementById('kpi-episodes').innerHTML = `<span style="color:${{lowColor}}">${{lowEps}} Low</span> · <span style="color:#eab308">${{highEps}} High</span>`;
     }}
 
     function renderCharts(range) {{
+      updateUnitLabels();
       const pts = filterPoints(range);
       updateKPIs(pts);
 
       const labels = pts.map(p => new Date(p.t).toLocaleString([], {{ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }}));
-      const values = pts.map(p => p.y);
+      const values = pts.map(p => toDisplayVal(p.y));
 
       const minTs = pts.length ? new Date(pts[0].t).getTime() : 0;
       const maxTs = pts.length ? new Date(pts[pts.length - 1].t).getTime() : 0;
@@ -985,7 +1116,7 @@ def render_dashboard_html(
         if (pts.length === 0 || evMs < minTs - 3600000 || evMs > maxTs + 3600000) return;
         const idx = nearestIndex(evMs);
         if (ev.type === 5) {{
-          mealPoints[idx] = 2.3;
+          mealPoints[idx] = toDisplayVal(2.3);
           mealMeta[idx] = ev;
           const endIdx = nearestIndex(Math.min(maxTs, evMs + 2 * 3600000));
           mealWindows.push({{ startIdx: idx, endIdx: Math.max(idx, endIdx) }});
@@ -999,7 +1130,7 @@ def render_dashboard_html(
         const lgMs = new Date(lg.t).getTime();
         if (pts.length === 0 || lgMs < minTs - 3600000 || lgMs > maxTs + 3600000) return;
         const idx = nearestIndex(lgMs);
-        labPoints[idx] = lg.mmol;
+        labPoints[idx] = toDisplayVal(lg.mmol);
         labMeta[idx] = lg;
       }});
 
@@ -1010,29 +1141,45 @@ def render_dashboard_html(
           const {{ ctx, chartArea, scales: {{ x }} }} = chart;
           if (!chartArea || !x) return;
           const mealMetaDs = chart.getDatasetMeta(1);
-          ctx.save();
+          const intervals = [];
           mealWindows.forEach(w => {{
             const pt1 = mealMetaDs && mealMetaDs.data && mealMetaDs.data[w.startIdx];
             const pt2 = mealMetaDs && mealMetaDs.data && mealMetaDs.data[w.endIdx];
             const x1 = (pt1 && Number.isFinite(pt1.x)) ? pt1.x : x.getPixelForValue(w.startIdx);
-            const x2 = (pt2 && Number.isFinite(pt2.x)) ? pt2.x : x.getPixelForValue(w.endIdx);
-            if (!Number.isFinite(x1) || !Number.isFinite(x2)) return;
-            const width = Math.max(8, x2 - x1);
+            const x2Raw = (pt2 && Number.isFinite(pt2.x)) ? pt2.x : x.getPixelForValue(w.endIdx);
+            if (!Number.isFinite(x1) || !Number.isFinite(x2Raw)) return;
+            intervals.push({{ x1, x2: x1 + Math.max(8, x2Raw - x1) }});
+          }});
+          if (!intervals.length) return;
+          intervals.sort((a, b) => a.x1 - b.x1);
+          const merged = [{{ ...intervals[0] }}];
+          for (let i = 1; i < intervals.length; i++) {{
+            const prev = merged[merged.length - 1];
+            if (intervals[i].x1 <= prev.x2) {{
+              prev.x2 = Math.max(prev.x2, intervals[i].x2);
+            }} else {{
+              merged.push({{ ...intervals[i] }});
+            }}
+          }}
+          ctx.save();
+          merged.forEach(m => {{
             ctx.fillStyle = 'rgba(245, 158, 11, 0.22)';
-            ctx.fillRect(x1, chartArea.top, width, chartArea.bottom - chartArea.top);
-            ctx.strokeStyle = 'rgba(245, 158, 11, 0.85)';
-            ctx.lineWidth = 2;
-            ctx.setLineDash([]);
-            ctx.beginPath();
-            ctx.moveTo(x1, chartArea.top);
-            ctx.lineTo(x1, chartArea.bottom);
-            ctx.stroke();
+            ctx.fillRect(m.x1, chartArea.top, m.x2 - m.x1, chartArea.bottom - chartArea.top);
             ctx.strokeStyle = 'rgba(245, 158, 11, 0.55)';
             ctx.lineWidth = 1;
             ctx.setLineDash([4, 4]);
             ctx.beginPath();
-            ctx.moveTo(x1 + width, chartArea.top);
-            ctx.lineTo(x1 + width, chartArea.bottom);
+            ctx.moveTo(m.x2, chartArea.top);
+            ctx.lineTo(m.x2, chartArea.bottom);
+            ctx.stroke();
+          }});
+          intervals.forEach(iv => {{
+            ctx.strokeStyle = 'rgba(245, 158, 11, 0.85)';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([]);
+            ctx.beginPath();
+            ctx.moveTo(iv.x1, chartArea.top);
+            ctx.lineTo(iv.x1, chartArea.bottom);
             ctx.stroke();
           }});
           ctx.restore();
@@ -1046,7 +1193,7 @@ def render_dashboard_html(
           labels,
           datasets: [
             {{
-              label: 'Glucose (mmol/L)',
+              label: `Glucose (${{unitLabel()}})`,
               data: values,
               borderColor: '#38bdf8',
               pointBackgroundColor: (ctx) => (ctx.parsed?.y > TARGET_HIGH ? '#eab308' : '#38bdf8'),
@@ -1099,6 +1246,7 @@ def render_dashboard_html(
           ]
         }},
         options: {{
+          animation: false,
           responsive: true,
           plugins: {{
             legend: {{ labels: {{ color: '#94a3b8' }} }},
@@ -1183,6 +1331,7 @@ def render_dashboard_html(
         type: 'line',
         data: {{ datasets: overlayDatasets }},
         options: {{
+          animation: false,
           responsive: true,
           plugins: {{ legend: {{ labels: {{ color: '#94a3b8' }} }} }},
           scales: {{
@@ -1220,6 +1369,7 @@ def render_dashboard_html(
           }}]
         }},
         options: {{
+          animation: false,
           responsive: true,
           plugins: {{
             legend: {{ display: false }},
@@ -1339,6 +1489,15 @@ def render_dashboard_html(
       renderCharts(effectiveRange);
     }}
 
+    document.querySelectorAll('.unit-btn').forEach(btn => {{
+      btn.addEventListener('click', () => {{
+        currentUnit = btn.dataset.unit;
+        if (typeof localStorage !== 'undefined') localStorage.setItem('cgm_unit', currentUnit);
+        const activeRange = document.querySelector('.controls button.active')?.dataset.range || '24h';
+        applyRange(activeRange);
+      }});
+    }});
+
     document.querySelectorAll('.controls button').forEach(btn => {{
       btn.addEventListener('click', () => {{
         if (btn.dataset.range === 'custom' && !getCustomHours()) {{
@@ -1351,6 +1510,18 @@ def render_dashboard_html(
 
     document.getElementById('custom-range-val')?.addEventListener('keydown', (e) => {{
       if (e.key === 'Enter' && getCustomHours()) {{
+        applyRange('custom');
+      }}
+    }});
+
+    document.getElementById('custom-range-val')?.addEventListener('input', () => {{
+      if (getCustomHours()) {{
+        applyRange('custom');
+      }}
+    }});
+
+    document.getElementById('custom-range-unit')?.addEventListener('change', () => {{
+      if (getCustomHours()) {{
         applyRange('custom');
       }}
     }});
@@ -1464,7 +1635,7 @@ def render_dashboard_html(
       }};
       const hCanvas = document.getElementById('hba1cChart');
       if (hCanvas) {{
-        if (hba1cChart) hba1cChart.destroy();
+        Chart.getChart(hCanvas)?.destroy();
         hba1cChart = new Chart(hCanvas, {{
           type: 'line',
           data: {{
@@ -1480,6 +1651,7 @@ def render_dashboard_html(
             }}]
           }},
           options: {{
+          animation: false,
             responsive: true,
             plugins: {{
               legend: {{ labels: {{ color: '#94a3b8' }} }},
@@ -1524,7 +1696,7 @@ def render_dashboard_html(
       }};
       const lgCanvas = document.getElementById('labGlucoseChart');
       if (lgCanvas) {{
-        if (labGlucoseChart) labGlucoseChart.destroy();
+        Chart.getChart(lgCanvas)?.destroy();
         labGlucoseChart = new Chart(lgCanvas, {{
           type: 'line',
           data: {{
@@ -1540,6 +1712,7 @@ def render_dashboard_html(
             }}]
           }},
           options: {{
+          animation: false,
             responsive: true,
             plugins: {{
               legend: {{ labels: {{ color: '#94a3b8' }} }},
@@ -1548,7 +1721,11 @@ def render_dashboard_html(
                   label: (ctx) => {{
                     const g = glucs[ctx.dataIndex];
                     return `${{g.mmol.toFixed(2)}} mmol/L (${{g.mg_dl}} mg/dL)`;
-                  }}
+                  }},
+                  footer: () => [
+                    'Note: 8.6 / 10.2 mmol/L bands reflect avg-glucose cutoffs.',
+                    'Venous draws may be fasting (4.4–7.2) or post-meal (<10.0).'
+                  ]
                 }}
               }}
             }},
@@ -1611,6 +1788,113 @@ def render_dashboard_html(
       renderCharts(activeRange);
     }});
   </script>
+  <div id="meal-modal" style="display:none; position:fixed; inset:0; background:rgba(2,6,23,0.72); z-index:1000; align-items:center; justify-content:center; padding:1rem;">
+    <div style="background:var(--card); border:1px solid var(--border); border-radius:12px; padding:1.25rem; width:100%; max-width:420px; box-shadow:0 20px 50px rgba(0,0,0,0.45);">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.9rem;">
+        <h2 style="margin:0; font-size:1.05rem;">Add Custom Meal</h2>
+        <button type="button" id="close-meal-modal" style="background:none; border:none; color:var(--muted); font-size:1.2rem; cursor:pointer;">&times;</button>
+      </div>
+      <form id="meal-form" style="display:flex; flex-direction:column; gap:0.75rem;">
+        <label style="display:flex; flex-direction:column; gap:0.3rem; font-size:0.85rem; color:var(--muted);">
+          Food
+          <input type="text" id="meal-food" required placeholder="e.g. Oatmeal with banana" style="padding:0.5rem 0.65rem; border-radius:8px; border:1px solid var(--border); background:var(--bg); color:var(--text); font-size:0.9rem;" />
+        </label>
+        <label style="display:flex; flex-direction:column; gap:0.3rem; font-size:0.85rem; color:var(--muted);">
+          Carbs (grams)
+          <input type="number" id="meal-carbs" required min="0" step="0.1" placeholder="e.g. 45" style="padding:0.5rem 0.65rem; border-radius:8px; border:1px solid var(--border); background:var(--bg); color:var(--text); font-size:0.9rem;" />
+        </label>
+        <div style="display:flex; flex-direction:column; gap:0.35rem; font-size:0.85rem; color:var(--muted);">
+          <label style="display:flex; align-items:center; gap:0.45rem; color:var(--text); cursor:pointer;">
+            <input type="checkbox" id="meal-now" checked />
+            Right now
+          </label>
+          <input type="datetime-local" id="meal-time" disabled style="padding:0.5rem 0.65rem; border-radius:8px; border:1px solid var(--border); background:var(--bg); color:var(--text); font-size:0.9rem;" />
+        </div>
+        <div id="meal-status" style="font-size:0.82rem; min-height:1.1rem; color:var(--muted);"></div>
+        <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:0.25rem;">
+          <button type="button" id="cancel-meal-modal" style="padding:0.45rem 0.9rem; border-radius:8px; border:1px solid var(--border); background:transparent; color:var(--muted); cursor:pointer;">Cancel</button>
+          <button type="submit" id="save-meal-btn" style="padding:0.45rem 0.95rem; border-radius:8px; border:none; background:var(--accent); color:#0f172a; font-weight:600; cursor:pointer;">Save Meal</button>
+        </div>
+      </form>
+    </div>
+  </div>
+  <script>
+    (function () {{
+      const modal = document.getElementById("meal-modal");
+      const openBtn = document.getElementById("open-meal-modal");
+      const closeBtn = document.getElementById("close-meal-modal");
+      const cancelBtn = document.getElementById("cancel-meal-modal");
+      const nowCb = document.getElementById("meal-now");
+      const timeInput = document.getElementById("meal-time");
+      const form = document.getElementById("meal-form");
+      const statusEl = document.getElementById("meal-status");
+
+      function localIsoMinute() {{
+        const d = new Date();
+        d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+        return d.toISOString().slice(0, 16);
+      }}
+
+      function openModal() {{
+        statusEl.textContent = "";
+        statusEl.style.color = "var(--muted)";
+        timeInput.value = localIsoMinute();
+        modal.style.display = "flex";
+        document.getElementById("meal-food").focus();
+      }}
+
+      function closeModal() {{
+        modal.style.display = "none";
+      }}
+
+      openBtn.addEventListener("click", openModal);
+      closeBtn.addEventListener("click", closeModal);
+      cancelBtn.addEventListener("click", closeModal);
+      modal.addEventListener("click", (e) => {{
+        if (e.target === modal) closeModal();
+      }});
+
+      nowCb.addEventListener("change", () => {{
+        timeInput.disabled = nowCb.checked;
+        if (!nowCb.checked && !timeInput.value) {{
+          timeInput.value = localIsoMinute();
+        }}
+      }});
+
+      form.addEventListener("submit", async (e) => {{
+        e.preventDefault();
+        const food = document.getElementById("meal-food").value.trim();
+        const carbs = parseFloat(document.getElementById("meal-carbs").value);
+        const timeVal = nowCb.checked ? "now" : timeInput.value;
+
+        statusEl.style.color = "var(--muted)";
+        statusEl.textContent = "Saving meal...";
+
+        try {{
+          const resp = await fetch("/api/meals", {{
+            method: "POST",
+            headers: {{ "Content-Type": "application/json" }},
+            body: JSON.stringify({{ food, carbs_grams: carbs, time: timeVal }}),
+          }});
+          const data = await resp.json();
+          if (!resp.ok) {{
+            throw new Error(data.error || "Failed to save meal");
+          }}
+          const gluc = data.closest_glucose_mmol !== null && data.closest_glucose_mmol !== undefined
+            ? `${{data.closest_glucose_mmol}} mmol/L (Δ ${{data.closest_glucose_delta_minutes}} min)`
+            : "n/a";
+          statusEl.style.color = "#22c55e";
+          statusEl.textContent = `Saved! Closest glucose: ${{gluc}}`;
+          setTimeout(() => window.location.reload(), 700);
+        }} catch (err) {{
+          statusEl.style.color = "#ef4444";
+          statusEl.textContent = window.location.protocol === "file:"
+            ? "Run 'python3 dashboard.py --serve' to save meals from the UI."
+            : (err.message || "Error saving meal");
+        }}
+      }});
+    }})();
+  </script>
 </body>
 </html>
 """
@@ -1622,6 +1906,7 @@ def generate_dashboard(
     demo: bool = False,
     labworks_path: Path | None = None,
     hba1c_path: Path | None = None,
+    meals_path: Path | None = None,
 ) -> dict[str, Any]:
     """Read glucose data, compute stats, and write the HTML dashboard."""
     if demo:
@@ -1635,6 +1920,20 @@ def generate_dashboard(
         else:
             readings = generate_demo_readings()
             events = []
+
+    custom_meals_file = meals_path if meals_path is not None else DEFAULT_MEALS_PATH
+    custom_meals = parse_custom_meals_jsonl(custom_meals_file)
+    if custom_meals:
+        seen_events = {
+            (e.timestamp.isoformat()[:16], e.record_type, e.notes)
+            for e in events
+        }
+        for meal in custom_meals:
+            key = (meal.timestamp.isoformat()[:16], meal.record_type, meal.notes)
+            if key not in seen_events:
+                seen_events.add(key)
+                events.append(meal)
+        events.sort(key=lambda e: e.timestamp)
 
     lw_file = resolve_data_file(labworks_path, LABWORKS_CANDIDATES, LABWORKS_CACHE_PATH)
     lab_glucose = parse_lab_glucose(lw_file) if lw_file else []
@@ -1704,8 +2003,77 @@ def serve_dashboard(
                 logger.exception("Failed to refresh dashboard")
 
     serve_dir = str(output_path.resolve().parent)
+
+    class _DashboardRequestHandler(http.server.SimpleHTTPRequestHandler):
+        def do_POST(self) -> None:
+            if self.path != "/api/meals":
+                self.send_error(404, "Not Found")
+                return
+
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                self.send_error(400, "Invalid Content-Length")
+                return
+
+            raw_body = self.rfile.read(length)
+            try:
+                payload = json.loads(raw_body.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                self._send_json(400, {"error": "Invalid JSON body"})
+                return
+
+            if not isinstance(payload, dict):
+                self._send_json(400, {"error": "Expected JSON object"})
+                return
+
+            food = str(payload.get("food") or "").strip()
+            if not food:
+                self._send_json(400, {"error": "Food description is required"})
+                return
+
+            try:
+                carbs_grams = float(payload.get("carbs_grams"))
+            except (TypeError, ValueError):
+                self._send_json(400, {"error": "Valid carbs_grams number is required"})
+                return
+
+            if carbs_grams < 0:
+                self._send_json(400, {"error": "carbs_grams cannot be negative"})
+                return
+
+            from meals import add_custom_meal, parse_meal_time
+
+            try:
+                meal_time = parse_meal_time(payload.get("time"))
+                meal = add_custom_meal(
+                    food=food,
+                    carbs_grams=carbs_grams,
+                    meal_time=meal_time,
+                    meals_path=DEFAULT_MEALS_PATH,
+                    glucose_path=input_path,
+                )
+                generate_dashboard(input_path, output_path, demo=demo)
+            except ValueError as exc:
+                self._send_json(400, {"error": str(exc)})
+                return
+            except Exception as exc:
+                logger.exception("Failed to save custom meal")
+                self._send_json(500, {"error": str(exc)})
+                return
+
+            self._send_json(201, meal.to_dict())
+
+        def _send_json(self, status: int, data: dict[str, Any]) -> None:
+            body = json.dumps(data).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
     handler = functools.partial(
-        http.server.SimpleHTTPRequestHandler,
+        _DashboardRequestHandler,
         directory=serve_dir,
     )
     server = http.server.ThreadingHTTPServer((host, port), handler)
