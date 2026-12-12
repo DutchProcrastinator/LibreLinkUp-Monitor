@@ -614,6 +614,7 @@ def render_dashboard_html(
     <div class="chart-card">
       <div class="chart-title">Average Glucose by Hour (mmol/L)</div>
       <canvas id="hourlyAvgChart"></canvas>
+      <div id="hourly-patterns" style="margin-top:12px;font-size:0.85rem;color:var(--muted);display:flex;flex-wrap:wrap;gap:16px;"></div>
     </div>
   </div>
 
@@ -1066,6 +1067,26 @@ def render_dashboard_html(
         }},
         plugins: [targetBandPlugin]
       }});
+
+      const alwaysInTarget = [];
+      const alwaysAboveTarget = [];
+      hourBuckets.forEach((arr, h) => {{
+        if (!arr.length) return;
+        const label = `${{String(h).padStart(2, '0')}}:00–${{String(h).padStart(2, '0')}}:59`;
+        if (arr.every(v => v >= TARGET_LOW && v <= TARGET_HIGH)) {{
+          alwaysInTarget.push(label);
+        }} else if (arr.every(v => v > TARGET_HIGH)) {{
+          alwaysAboveTarget.push(label);
+        }}
+      }});
+      const patternsEl = document.getElementById('hourly-patterns');
+      if (patternsEl) {{
+        const inText = alwaysInTarget.length ? alwaysInTarget.join(', ') : 'None';
+        const aboveText = alwaysAboveTarget.length ? alwaysAboveTarget.join(', ') : 'None';
+        patternsEl.innerHTML =
+          `<span><strong style="color:var(--green)">Always in Target (3.9–10.0):</strong> ${{inText}}</span>` +
+          `<span><strong style="color:#eab308">Always Above Target (&gt;10.0):</strong> ${{aboveText}}</span>`;
+      }}
     }}
 
     const STORAGE_KEYS = {{
