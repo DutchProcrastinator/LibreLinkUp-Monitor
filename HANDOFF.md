@@ -1,13 +1,12 @@
 # HANDOFF.md
 
 ## Completed
-- Added `labworks.py` for parsing `labworks_glucose.json` and `labworks_hba1c.json` (with `~/Documents` + `.cache/` fallback), HbA1c IFCC/NGSP normalization, eAG calculations, color tiers, and prior 14-day CGM GMI computation (`>= 70%` active sensor time).
-- Added **vs. Last Lab** delta on the **Est. GMI (HbA1c)** card and **Lab Draw** markers (`#a855f7`) on the glucose curve in `dashboard.py`.
-- Added the dedicated **Lab Results** tab (`#view-labs`) with `localStorage` persistence (`llu_active_view`), **Last Lab vs. Now** KPI cards, **HbA1c Trend** chart, **Lab Glucose History** chart, and **Lab Glucose vs. eAG & Prior 14d CGM GMI** comparison table.
-- Added unit tests in `tests/test_labworks.py` (5 tests passing) and verified `python3 dashboard.py`.
+- Fixed time frame switching in `dashboard.py`: destroyed existing `hba1cChart` and `labGlucoseChart` instances via `Chart.getChart(...)?.destroy()` before re-rendering, added `input`/`change` listeners on `#custom-range-val` and `#custom-range-unit`, and disabled Chart.js transition animations (`animation: false`) for instant updates.
+- Added responsive multi-column chart layouts in `dashboard.py`: `.chart-grid` (2 columns at `>= 1100px`) for Lab Results charts, and `.overview-charts-grid` (2 columns at `>= 1100px` with `.glucose-curve-card` full-width capped at `max-width: 1920px`; 3 columns side-by-side at `>= 1920px`).
+- Verified `python3 dashboard.py`, `python3 -m unittest discover -s tests` (5 tests passing), and restarted `librelinkup-monitor.service`.
 
 ## Current State
-- Clean working tree on `main`; all tests passing.
+- `dashboard.py` has uncommitted changes from this session (all tests passing and service restarted).
 
 ## Next Step
-- Continue Milestone 2: build the CLI summary script for daily/weekly stats (TIR, average glucose, estimated GMI, CV%, min/max) using `TASKS.md` and `dashboard.py` as reference.
+- Commit `dashboard.py` changes if ready, then continue Milestone 2: build the CLI summary script for daily/weekly stats (TIR, average glucose, estimated GMI, CV%, min/max) using `TASKS.md` and `dashboard.py` as reference.
