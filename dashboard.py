@@ -1090,9 +1090,9 @@ def render_dashboard_html(
 
       const minTs = pts.length ? new Date(pts[0].t).getTime() : 0;
       const maxTs = pts.length ? new Date(pts[pts.length - 1].t).getTime() : 0;
-      const rangeHours = range === 'custom' ? getCustomHours() : RANGE_HOURS[range];
+      const xRangeHours = range === 'custom' ? getCustomHours() : RANGE_HOURS[range];
       const xMax = maxTs || Date.now();
-      const xMin = rangeHours ? xMax - rangeHours * 3600000 : minTs;
+      const xMin = xRangeHours ? xMax - xRangeHours * 3600000 : minTs;
       const xSpanHours = Math.max(0.1, (xMax - xMin) / 3600000);
       const toX = (tsMs) => (tsMs - xMin) / 3600000;
 
@@ -1276,7 +1276,7 @@ def render_dashboard_html(
                 maxTicksLimit: 10,
                 callback: (val) => {{
                   const d = new Date(xMin + val * 3600000);
-                  return (rangeHours && rangeHours <= 24)
+                  return (xRangeHours && xRangeHours <= 24)
                     ? d.toLocaleTimeString([], {{ hour: '2-digit', minute: '2-digit' }})
                     : d.toLocaleString([], {{ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }});
                 }}
