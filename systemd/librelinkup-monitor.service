@@ -4,9 +4,9 @@ After=network.target
 
 [Service]
 Type=simple
-WorkingDirectory=%h/Documents/Projects/LibreLinkUp-Monitor
+WorkingDirectory=%h/Documents/Projects/librelinkup-monitor
 Environment=PYTHONUNBUFFERED=1
-ExecStart=/usr/bin/python3 %h/Documents/Projects/LibreLinkUp-Monitor/dashboard.py --serve
+ExecStart=/usr/bin/python3 %h/Documents/Projects/librelinkup-monitor/dashboard.py --serve
 Restart=on-failure
 RestartSec=5
 
