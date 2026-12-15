@@ -2,7 +2,7 @@
 
 - [2026-12-11] **Python 3.11+ as primary language** — Matches `librelinkup-importer` and provides strong data/CLI tooling.
 - [2026-12-11] **Phased roadmap: Dashboard -> CLI Summaries -> Exports -> (Later) DB/Home Assistant** — Delivers immediate visual and analytical value from `glucose.jsonl` before adding external integrations.
-- [2026-12-11] **MIT License** — Chosen for public repository sharing.
+- [2026-12-11] **GPL-3.0-or-later license** — Chosen for public repository sharing.
 - [2026-12-11] **Zero-dependency Python + Chart.js HTML dashboard** — `dashboard.py` reads `glucose.jsonl` / `glucose.json1` from `~/Documents/.librelink` (read-only, with `.cache/` fallback) and generates a self-contained interactive `dashboard.html`.
 - [2026-12-11] **JSONL schema v2: Meal (`type: 5`) and Note (`type: 6`) markers** — Glucose records (`type` `0`/`1`) deduplicate on `(timestamp[:16], type)` and meals/notes (`5`/`6`) on `(timestamp[:16], type, notes)`; `dashboard.py` renders meals and notes as distinct chart markers with tooltips.
 - [2026-12-11] **Systemd user timer (1-minute interval) for dashboard regeneration** — Installed `librelinkup-monitor.service` (`Type=oneshot`, `/usr/bin/python3 dashboard.py`) and `librelinkup-monitor.timer` (`OnCalendar=*-*-* *:*:00`, `AccuracySec=5s`, `Persistent=true`) under `~/.config/systemd/user/` (with copies tracked in `systemd/`), matching `librelinkup-importer`.

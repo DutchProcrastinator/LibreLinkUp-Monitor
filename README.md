@@ -51,3 +51,6 @@ journalctl --user -u librelinkup-monitor.service -n 20
 - Language selector (English / Nederlands), remembered between refreshes.
 - Hover a meal dot to see baseline, peak and recovery time (back within 0.5 mmol/L of the pre-meal baseline for 30 min).
 - ←/→ pager to step through earlier periods of the selected range.
+
+## License
+GPL-3.0-or-later. See `LICENSE`.
