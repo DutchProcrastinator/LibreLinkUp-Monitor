@@ -14,4 +14,4 @@
 
 ## 2026-12-15 — CLI summary
 - `summary.py` reuses `dashboard.compute_stats` so CLI and dashboard numbers match. Groups by local calendar day or ISO week; default shows the last 7 days / 4 weeks (`--last`, `--all`). Plain table by default, `--json` for scripting. Selected-period `pageOffset` in the dashboard is kept in sessionStorage so auto-refresh doesn't reset it.
-- CSV export is stdlib-only (`export.py`). Excel/PDF would add dependencies (openpyxl, reportlab), which breaks the zero-dependency design, so that's left for the user to decide.
+- CSV export is stdlib-only (`export.py`). Excel/PDF would add dependencies (openpyxl, reportlab), which breaks the zero-dependency design. Decision (2026-12-15): no Excel/PDF export; CSV only.

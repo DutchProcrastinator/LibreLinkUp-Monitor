@@ -4,9 +4,8 @@
 Initial project bootstrap and Milestone 1: Interactive Dashboard / Daily & Weekly Charts.
 
 ## Immediate Next Steps
-1. Add Excel (.xlsx) and printable PDF summary exports (needs a dependency decision: openpyxl / reportlab or browser print-to-PDF).
-2. *(Later)* Explore database / Grafana / Home Assistant integration (SQLite/InfluxDB).
-3. *(Later)* Expand custom meals (`meals.jsonl`) with more product information (calories, protein, fat, fiber, etc.) and a custom food list for quicker meal entry.
+1. *(Later)* Explore database / Grafana / Home Assistant integration (SQLite/InfluxDB).
+2. *(Later)* Expand custom meals (`meals.jsonl`) with more product information (calories, protein, fat, fiber, etc.) and a custom food list for quicker meal entry.
 
 ## Active Bugs / Blockers
 - None.
