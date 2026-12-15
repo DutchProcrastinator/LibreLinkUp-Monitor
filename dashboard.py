@@ -988,14 +988,15 @@ def render_dashboard_html(
       }}
       return {{ ...res, status: lastMs < end ? 'progress' : 'not' }};
     }}
+    const fmtHM = (min) => `${{Math.floor(min / 60)}}:${{String(min % 60).padStart(2, '0')}}`;
     function recoveryLines(evMs) {{
       const r = computeRecovery(evMs);
       if (r.status === 'nodata') return [t('No glucose data around this meal')];
       const lines = [
         t('Baseline: {{b}} {{u}}', {{ b: fmtVal(r.baseline, 1), u: unitLabel() }}),
-        t('Peak: {{p}} {{u}} after {{m}} min', {{ p: fmtVal(r.peak, 1), u: unitLabel(), m: r.peakMin }}),
+        t('Peak: {{p}} {{u}} after {{h}} h', {{ p: fmtVal(r.peak, 1), u: unitLabel(), h: fmtHM(r.peakMin) }}),
       ];
-      if (r.status === 'recovered') lines.push(t('Recovered to baseline after {{m}} min', {{ m: r.min }}));
+      if (r.status === 'recovered') lines.push(t('Recovered to baseline after {{h}} h', {{ h: fmtHM(r.min) }}));
       else if (r.status === 'progress') lines.push(t('Recovery still in progress'));
       else if (r.status === 'not') lines.push(t('Not recovered within {{h}}h (or before next meal)', {{ h: 4 }}));
       else return [t('No notable rise after this meal')];
@@ -1407,6 +1408,9 @@ def render_dashboard_html(
             legend: {{ labels: {{ color: '#94a3b8' }} }},
             tooltip: {{
               callbacks: {{
+                label: (ctx) => (ctx.datasetIndex === 1 || ctx.datasetIndex === 2)
+                  ? ctx.dataset.label
+                  : `${{ctx.dataset.label}}: ${{ctx.formattedValue}}`,
                 title: (items) => items.length ? new Date(xMin + items[0].parsed.x * 3600000).toLocaleString(LOCALE, {{ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }}) : '',
                 afterLabel: (ctx) => {{
                   if (ctx.datasetIndex === 1 && mealMeta[ctx.dataIndex]) {{
