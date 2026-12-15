@@ -13,6 +13,7 @@ Initial project bootstrap and Milestone 1: Interactive Dashboard / Daily & Weekl
 - None.
 
 ## Recently Completed
+- [2026-12-15] Added per-meal glucose recovery (baseline = median of 15 min pre-meal; recovered = within +0.5 mmol/L for 30 min; cap 4h/next meal) shown only in meal-dot tooltips, plus EN/NL language selector (`i18n.py`, remembered in localStorage).
 - [2026-12-15] Removed post-meal bars from 24-hour overlay; added ←/→ pager to step through earlier periods of the selected range (24h/7d/…).
 - [2026-12-11] Added and enabled systemd user service + 1-minute timer (`systemd/librelinkup-monitor.{service,timer}`) to regenerate `dashboard.html` automatically.
 - [2026-12-11] Added `type: 5` (Meal) and `type: 6` (Note) JSONL schema support, updated deduplication keys, and rendered meal/note dots under the glucose curve in `dashboard.py` + `tests/test_dashboard.py`.

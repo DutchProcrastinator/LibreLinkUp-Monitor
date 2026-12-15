@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from i18n import NL
 from labworks import (
     HBA1C_CACHE_PATH,
     HBA1C_CANDIDATES,
@@ -377,6 +378,7 @@ def render_dashboard_html(
                 "prior_14d_active_pct": active_pct,
             }
         )
+    i18n_json = json.dumps(NL, ensure_ascii=False).replace("</", "<\\/")
     payload = json.dumps(
         {
             "points": points,
@@ -694,12 +696,16 @@ def render_dashboard_html(
     <header>
       <h1>LibreLinkUp Monitor</h1>
       <div style="display:flex; align-items:center; gap:0.75rem;">
+        <select id="lang-select" aria-label="Language" style="border:1px solid var(--border); border-radius:999px; background:var(--card); color:var(--text); font-weight:600; padding:0.25rem 0.6rem; font-size:0.8rem; cursor:pointer;">
+          <option value="en">English</option>
+          <option value="nl">Nederlands</option>
+        </select>
         <button type="button" id="open-meal-modal" style="border:1px solid var(--border); border-radius:999px; background:var(--card); color:var(--text); font-weight:600; padding:0.25rem 0.75rem; font-size:0.8rem; cursor:pointer;">+ Add Meal</button>
         <div class="unit-toggle" role="group" aria-label="Glucose unit" style="display:inline-flex; border:1px solid var(--border); border-radius:999px; overflow:hidden; background:var(--card);">
           <button type="button" class="unit-btn active" data-unit="mmol" style="border:none; background:var(--accent); color:#0f172a; font-weight:600; padding:0.25rem 0.65rem; font-size:0.8rem; cursor:pointer;">mmol/L</button>
           <button type="button" class="unit-btn" data-unit="mgdl" style="border:none; background:transparent; color:var(--muted); font-weight:600; padding:0.25rem 0.65rem; font-size:0.8rem; cursor:pointer;">mg/dL</button>
         </div>
-        <div class="source-badge">Source: {source_label}</div>
+        <div class="source-badge"><span>Source:</span> {source_label}</div>
       </div>
     </header>
 
@@ -893,6 +899,108 @@ def render_dashboard_html(
     }})();
 
     const DATA = {payload};
+    const I18N_NL = {i18n_json};
+    let LANG = 'en';
+    try {{ if (localStorage.getItem('llu_lang') === 'nl') LANG = 'nl'; }} catch (e) {{}}
+    let LOCALE = LANG === 'nl' ? 'nl-NL' : [];
+    function t(s, vars) {{
+      let out = (LANG === 'nl' && I18N_NL[s]) || s;
+      if (vars) out = out.replace(/\\{{(\\w+)\\}}/g, (m, k) => (k in vars ? vars[k] : m));
+      return out;
+    }}
+    const _origText = new WeakMap();
+    const _origTitle = document.title;
+    function translateStatic() {{
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      const nodes = [];
+      while (walker.nextNode()) {{
+        const n = walker.currentNode;
+        const tag = n.parentElement && n.parentElement.tagName;
+        if (tag === 'SCRIPT' || tag === 'STYLE' || !n.nodeValue.trim()) continue;
+        nodes.push(n);
+      }}
+      nodes.forEach(n => {{
+        if (!_origText.has(n)) _origText.set(n, n.nodeValue);
+        const orig = _origText.get(n);
+        const m = orig.match(/^(\\s*)([\\s\\S]*?)(\\s*)$/);
+        const key = m[2].replace(/\\s+/g, ' ');
+        const tr = LANG === 'nl' ? I18N_NL[key] : null;
+        n.nodeValue = tr ? m[1] + tr + m[3] : orig;
+      }});
+      document.querySelectorAll('[title],[placeholder],[aria-label]').forEach(el => {{
+        ['title', 'placeholder', 'aria-label'].forEach(a => {{
+          if (!el.hasAttribute(a)) return;
+          const k = 'data-orig-' + a;
+          if (!el.hasAttribute(k)) el.setAttribute(k, el.getAttribute(a));
+          const orig = el.getAttribute(k);
+          const tr = LANG === 'nl' ? I18N_NL[orig.replace(/\\s+/g, ' ').trim()] : null;
+          el.setAttribute(a, tr || orig);
+        }});
+      }});
+      document.title = (LANG === 'nl' && I18N_NL[_origTitle]) || _origTitle;
+      document.documentElement.lang = LANG;
+    }}
+    function setLang(lang) {{
+      LANG = lang === 'nl' ? 'nl' : 'en';
+      LOCALE = LANG === 'nl' ? 'nl-NL' : [];
+      try {{ localStorage.setItem('llu_lang', LANG); }} catch (e) {{}}
+      const sel = document.getElementById('lang-select');
+      if (sel) sel.value = LANG;
+      translateStatic();
+      if (typeof applyRange === 'function' && window._appReady) {{
+        applyRange(document.querySelector('.controls button.active')?.dataset.range || '24h');
+        updateStatusBar();
+      }}
+    }}
+    const PT_MS = DATA.points.map(p => new Date(p.t).getTime());
+    const MEAL_MS = (DATA.events || []).filter(e => e.type === 5).map(e => new Date(e.t).getTime()).sort((a, b) => a - b);
+    // Recovery: first time after the post-meal peak that glucose is back within
+    // 0.5 mmol/L of the pre-meal baseline (median of the 15 min before) and stays there 30 min.
+    function computeRecovery(evMs) {{
+      const TOL = 0.5, HOLD = 30 * 60000, MAX = 4 * 3600000;
+      const next = MEAL_MS.find(m => m > evMs + 60000);
+      const end = Math.min(evMs + MAX, next === undefined ? Infinity : next);
+      const lastMs = PT_MS.length ? PT_MS[PT_MS.length - 1] : 0;
+      const pre = [];
+      const win = [];
+      for (let i = 0; i < PT_MS.length; i++) {{
+        if (PT_MS[i] >= evMs - 15 * 60000 && PT_MS[i] <= evMs) pre.push(DATA.points[i].y);
+        else if (PT_MS[i] > evMs && PT_MS[i] <= end) win.push(i);
+      }}
+      if (!pre.length || !win.length) return {{ status: 'nodata' }};
+      pre.sort((a, b) => a - b);
+      const baseline = pre.length % 2 ? pre[(pre.length - 1) / 2] : (pre[pre.length / 2 - 1] + pre[pre.length / 2]) / 2;
+      let peakIdx = win[0];
+      win.forEach(i => {{ if (DATA.points[i].y > DATA.points[peakIdx].y) peakIdx = i; }});
+      const peak = DATA.points[peakIdx].y;
+      const res = {{ baseline, peak, peakMin: Math.round((PT_MS[peakIdx] - evMs) / 60000) }};
+      if (peak - baseline <= TOL) return {{ ...res, status: 'norise' }};
+      for (const i of win) {{
+        if (PT_MS[i] < PT_MS[peakIdx] || DATA.points[i].y > baseline + TOL) continue;
+        const limit = Math.min(PT_MS[i] + HOLD, end);
+        let held = true;
+        for (let j = i; j < PT_MS.length && PT_MS[j] <= limit; j++) {{
+          if (DATA.points[j].y > baseline + TOL) {{ held = false; break; }}
+        }}
+        if (!held) continue;
+        if (lastMs < limit) return {{ ...res, status: 'progress' }};
+        return {{ ...res, status: 'recovered', min: Math.round((PT_MS[i] - evMs) / 60000) }};
+      }}
+      return {{ ...res, status: lastMs < end ? 'progress' : 'not' }};
+    }}
+    function recoveryLines(evMs) {{
+      const r = computeRecovery(evMs);
+      if (r.status === 'nodata') return [t('No glucose data around this meal')];
+      const lines = [
+        t('Baseline: {{b}} {{u}}', {{ b: fmtVal(r.baseline, 1), u: unitLabel() }}),
+        t('Peak: {{p}} {{u}} after {{m}} min', {{ p: fmtVal(r.peak, 1), u: unitLabel(), m: r.peakMin }}),
+      ];
+      if (r.status === 'recovered') lines.push(t('Recovered to baseline after {{m}} min', {{ m: r.min }}));
+      else if (r.status === 'progress') lines.push(t('Recovery still in progress'));
+      else if (r.status === 'not') lines.push(t('Not recovered within {{h}}h (or before next meal)', {{ h: 4 }}));
+      else return [t('No notable rise after this meal')];
+      return lines;
+    }}
     const TARGET_LOW = {TARGET_LOW_MMOL};
     const TARGET_HIGH = {TARGET_HIGH_MMOL};
     const MGDL_FACTOR = 18.0182;
@@ -910,14 +1018,14 @@ def render_dashboard_html(
     function updateUnitLabels() {{
       const isMgdl = currentUnit === 'mgdl';
       const tirLabel = document.querySelector('#kpi-tir')?.previousElementSibling;
-      if (tirLabel) tirLabel.textContent = isMgdl ? 'Time in Range (70–180)' : 'Time in Range (3.9–10.0)';
+      if (tirLabel) tirLabel.textContent = t(isMgdl ? 'Time in Range (70–180)' : 'Time in Range (3.9–10.0)');
       const curveTitle = document.querySelector('.glucose-curve-card .chart-title');
-      if (curveTitle) curveTitle.textContent = isMgdl
+      if (curveTitle) curveTitle.textContent = t(isMgdl
         ? 'Glucose Curve (mg/dL) with Target Band (70–180)'
-        : 'Glucose Curve (mmol/L) with Target Band (3.9–10.0)';
+        : 'Glucose Curve (mmol/L) with Target Band (3.9–10.0)');
       document.querySelectorAll('.chart-title').forEach(el => {{
-        if (el.textContent.startsWith('Average Glucose by Hour')) {{
-          el.textContent = isMgdl ? 'Average Glucose by Hour (mg/dL)' : 'Average Glucose by Hour (mmol/L)';
+        if (el.textContent.startsWith('Average Glucose by Hour') || el.textContent.startsWith(t('Average Glucose by Hour'))) {{
+          el.textContent = t(isMgdl ? 'Average Glucose by Hour (mg/dL)' : 'Average Glucose by Hour (mmol/L)');
         }}
       }});
       document.querySelectorAll('.unit-btn').forEach(btn => {{
@@ -996,8 +1104,8 @@ def render_dashboard_html(
         ? {{ month: 'short', day: 'numeric' }}
         : {{ month: 'short', day: 'numeric', year: 'numeric' }};
       document.getElementById('page-label').textContent = pageOffset === 0
-        ? 'Current period'
-        : `${{new Date(start).toLocaleDateString([], fmt)}} – ${{new Date(end).toLocaleDateString([], fmt)}}`;
+        ? t('Current period')
+        : `${{new Date(start).toLocaleDateString(LOCALE, fmt)}} – ${{new Date(end).toLocaleDateString(LOCALE, fmt)}}`;
     }}
 
     function updateKPIs(pts) {{
@@ -1022,7 +1130,7 @@ def render_dashboard_html(
         const totalMin = Math.round((pct / 100) * 1440);
         const h = Math.floor(totalMin / 60);
         const m = totalMin % 60;
-        return h > 0 ? `${{h}}h ${{m}}m/day` : `${{m}}m/day`;
+        return h > 0 ? t('{{h}}h {{m}}m/day', {{ h, m }}) : t('{{m}}m/day', {{ m }});
       }};
       const barVLow = document.getElementById('bar-vlow');
       const barLow = document.getElementById('bar-low');
@@ -1034,12 +1142,12 @@ def render_dashboard_html(
       barIn.style.width = `${{inRange.toFixed(1)}}%`;
       barHigh.style.width = `${{high.toFixed(1)}}%`;
       barVHigh.style.width = `${{vhigh.toFixed(1)}}%`;
-      barVLow.title = `Very Low (<3.0): ${{vlow.toFixed(1)}}% (${{fmtDayDur(vlow)}} · target <1%)`;
-      barLow.title = `Low (3.0–3.8): ${{low.toFixed(1)}}% (${{fmtDayDur(low)}} · target <4% incl. Very Low)`;
-      barIn.title = `In Range (3.9–10.0): ${{inRange.toFixed(1)}}% (${{fmtDayDur(inRange)}} · target >70%)`;
-      barHigh.title = `High (10.1–13.9): ${{high.toFixed(1)}}% (${{fmtDayDur(high)}} · target <25% incl. Very High)`;
-      barVHigh.title = `Very High (>13.9): ${{vhigh.toFixed(1)}}% (${{fmtDayDur(vhigh)}} · target <5%)`;
-      document.getElementById('kpi-tir-sub').textContent = `VL ${{vlow.toFixed(1)}}% · L ${{low.toFixed(1)}}% · H ${{high.toFixed(1)}}% · VH ${{vhigh.toFixed(1)}}%`;
+      barVLow.title = t('Very Low (<3.0): {{p}}% ({{d}} · target <1%)', {{ p: vlow.toFixed(1), d: fmtDayDur(vlow) }});
+      barLow.title = t('Low (3.0–3.8): {{p}}% ({{d}} · target <4% incl. Very Low)', {{ p: low.toFixed(1), d: fmtDayDur(low) }});
+      barIn.title = t('In Range (3.9–10.0): {{p}}% ({{d}} · target >70%)', {{ p: inRange.toFixed(1), d: fmtDayDur(inRange) }});
+      barHigh.title = t('High (10.1–13.9): {{p}}% ({{d}} · target <25% incl. Very High)', {{ p: high.toFixed(1), d: fmtDayDur(high) }});
+      barVHigh.title = t('Very High (>13.9): {{p}}% ({{d}} · target <5%)', {{ p: vhigh.toFixed(1), d: fmtDayDur(vhigh) }});
+      document.getElementById('kpi-tir-sub').textContent = t('VL {{a}}% · L {{b}}% · H {{c}}% · VH {{d}}%', {{ a: vlow.toFixed(1), b: low.toFixed(1), c: high.toFixed(1), d: vhigh.toFixed(1) }});
 
       // Latest Glucose trend arrow + rate of change
       if (DATA.points.length >= 2) {{
@@ -1053,8 +1161,8 @@ def render_dashboard_html(
           latestEl.textContent = `${{fmtVal(pLast.y, 1)}} ${{unitLabel()}} ${{arrow}}`;
           const sign = rate >= 0 ? '+' : '';
           const rateStr = currentUnit === 'mgdl' ? (rate * MGDL_FACTOR).toFixed(1) : rate.toFixed(2);
-          const timeStr = new Date(pLast.t).toLocaleTimeString([], {{ hour: '2-digit', minute: '2-digit' }});
-          document.getElementById('kpi-latest-time').textContent = `at ${{timeStr}} · ${{sign}}${{rateStr}} ${{unitLabel()}}/min`;
+          const timeStr = new Date(pLast.t).toLocaleTimeString(LOCALE, {{ hour: '2-digit', minute: '2-digit' }});
+          document.getElementById('kpi-latest-time').textContent = t('at {{time}} · {{rate}} {{unit}}/min', {{ time: timeStr, rate: sign + rateStr, unit: unitLabel() }});
         }}
       }}
       const avgEl = document.getElementById('kpi-avg');
@@ -1063,7 +1171,7 @@ def render_dashboard_html(
       const expectedReadings = spanMs > 0 ? Math.max(1, Math.round(spanMs / (5 * 60000)) + 1) : n;
       const activePct = Math.min(100, Math.round((n / expectedReadings) * 100));
       const activeColor = activePct >= 70 ? 'var(--green)' : '#eab308';
-      document.getElementById('kpi-count').innerHTML = `${{n}} readings · <span style="color:${{activeColor}}" title="Active Sensor Time (target ≥70%)">${{activePct}}% active</span>`;
+      document.getElementById('kpi-count').innerHTML = `${{t('{{n}} readings · ', {{ n }})}}<span style="color:${{activeColor}}" title="${{t('Active Sensor Time (target ≥70%)')}}">${{t('{{pct}}% active', {{ pct: activePct }})}}</span>`;
       const gmiEl = document.getElementById('kpi-gmi');
       gmiEl.textContent = `${{gmi.toFixed(2)}}%`;
       const isGmiPreliminary = (spanMs / 86400000) < 14 || activePct < 70;
@@ -1072,7 +1180,7 @@ def render_dashboard_html(
         : (gmi < 7.0 ? 'var(--green)' : gmi <= 8.0 ? '#eab308' : '#f97316');
       const gmiRelEl = document.getElementById('kpi-gmi-reliability');
       if (gmiRelEl) {{
-        gmiRelEl.textContent = isGmiPreliminary ? 'Preliminary: needs 14d & ≥70% active' : '';
+        gmiRelEl.textContent = isGmiPreliminary ? t('Preliminary: needs 14d & ≥70% active') : '';
       }}
       const gmiLabDeltaEl = document.getElementById('kpi-gmi-lab-delta');
       if (gmiLabDeltaEl) {{
@@ -1084,8 +1192,8 @@ def render_dashboard_html(
           const diffMmolMol = curMmolMol - Math.round(lastLab.waarde);
           const sPct = diffPct >= 0 ? '+' : '';
           const sMmol = diffMmolMol >= 0 ? '+' : '';
-          const dStr = new Date(lastLab.datum + 'T00:00:00').toLocaleDateString([], {{ month: 'short', day: 'numeric' }});
-          gmiLabDeltaEl.textContent = `vs. Last Lab: ${{lastLab.a1c_pct.toFixed(1)}}% (${{Math.round(lastLab.waarde)}} mmol/mol) on ${{dStr}} (${{sPct}}${{diffPct.toFixed(1)}}% / ${{sMmol}}${{diffMmolMol}} mmol/mol)`;
+          const dStr = new Date(lastLab.datum + 'T00:00:00').toLocaleDateString(LOCALE, {{ month: 'short', day: 'numeric' }});
+          gmiLabDeltaEl.textContent = t('vs. Last Lab: {{a}}% ({{m}} mmol/mol) on {{d}} ({{dp}}% / {{dm}} mmol/mol)', {{ a: lastLab.a1c_pct.toFixed(1), m: Math.round(lastLab.waarde), d: dStr, dp: sPct + diffPct.toFixed(1), dm: sMmol + diffMmolMol }});
         }} else {{
           gmiLabDeltaEl.textContent = '';
         }}
@@ -1094,7 +1202,7 @@ def render_dashboard_html(
       const cvEl = document.getElementById('kpi-cv');
       cvEl.textContent = `${{cv.toFixed(1)}}%`;
       cvEl.style.color = cv <= 36 ? 'var(--green)' : '#eab308';
-      document.getElementById('kpi-minmax').textContent = `Min ${{fmtVal(Math.min(...vals), 2)}} · Max ${{fmtVal(Math.max(...vals), 2)}}`;
+      document.getElementById('kpi-minmax').textContent = t('Min {{a}} · Max {{b}}', {{ a: fmtVal(Math.min(...vals), 2), b: fmtVal(Math.max(...vals), 2) }});
 
       // Day (06:00-22:00) vs Night (22:00-06:00) split
       const dayPts = pts.filter(p => {{ const h = new Date(p.t).getHours(); return h >= 6 && h < 22; }});
@@ -1105,7 +1213,7 @@ def render_dashboard_html(
         const m = arr.reduce((a, p) => a + p.y, 0) / arr.length;
         return `${{inR.toFixed(0)}}% (${{fmtVal(m, 1)}})`;
       }};
-      document.getElementById('kpi-daynight').innerHTML = `Day: ${{calcSplit(dayPts)}}<br>Night: ${{calcSplit(nightPts)}}`;
+      document.getElementById('kpi-daynight').innerHTML = `${{t('Day: {{x}}', {{ x: calcSplit(dayPts) }})}}<br>${{t('Night: {{x}}', {{ x: calcSplit(nightPts) }})}}`;
 
       // Distinct Low (<3.9) and High (>10.0) episodes lasting >= 15 min
       const countEpisodes = (pred) => {{
@@ -1132,7 +1240,7 @@ def render_dashboard_html(
       const lowEps = countEpisodes(v => v < TARGET_LOW);
       const highEps = countEpisodes(v => v > TARGET_HIGH);
       const lowColor = lowEps >= 1 ? 'var(--red)' : 'var(--green)';
-      document.getElementById('kpi-episodes').innerHTML = `<span style="color:${{lowColor}}">${{lowEps}} Low</span> · <span style="color:#eab308">${{highEps}} High</span>`;
+      document.getElementById('kpi-episodes').innerHTML = `<span style="color:${{lowColor}}">${{t('{{n}} Low', {{ n: lowEps }})}}</span> · <span style="color:#eab308">${{t('{{n}} High', {{ n: highEps }})}}</span>`;
     }}
 
     function renderCharts(range) {{
@@ -1258,7 +1366,7 @@ def render_dashboard_html(
               tension: 0.25,
             }},
             {{
-              label: 'Meal',
+              label: t('Meal'),
               data: mealPoints,
               showLine: false,
               pointStyle: 'circle',
@@ -1269,7 +1377,7 @@ def render_dashboard_html(
               borderWidth: 1,
             }},
             {{
-              label: 'Note',
+              label: t('Note'),
               data: notePoints,
               showLine: false,
               pointStyle: 'circle',
@@ -1280,7 +1388,7 @@ def render_dashboard_html(
               borderWidth: 1,
             }},
             {{
-              label: 'Lab Draw',
+              label: t('Lab Draw'),
               data: labPoints,
               showLine: false,
               pointStyle: 'rectRot',
@@ -1299,12 +1407,12 @@ def render_dashboard_html(
             legend: {{ labels: {{ color: '#94a3b8' }} }},
             tooltip: {{
               callbacks: {{
-                title: (items) => items.length ? new Date(xMin + items[0].parsed.x * 3600000).toLocaleString([], {{ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }}) : '',
+                title: (items) => items.length ? new Date(xMin + items[0].parsed.x * 3600000).toLocaleString(LOCALE, {{ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }}) : '',
                 afterLabel: (ctx) => {{
                   if (ctx.datasetIndex === 1 && mealMeta[ctx.dataIndex]) {{
                     const m = mealMeta[ctx.dataIndex];
-                    const carbs = m.carbs_grams != null ? `${{m.carbs_grams}}g carbs` : (m.non_numeric_food ? 'non-numeric food' : '');
-                    return [carbs, m.notes].filter(Boolean).join(' — ');
+                    const carbs = m.carbs_grams != null ? t('{{g}}g carbs', {{ g: m.carbs_grams }}) : (m.non_numeric_food ? t('non-numeric food') : '');
+                    return [[carbs, m.notes].filter(Boolean).join(' — '), ...recoveryLines(new Date(m.t).getTime())].filter(Boolean);
                   }}
                   if (ctx.datasetIndex === 2 && noteMeta[ctx.dataIndex]) {{
                     return noteMeta[ctx.dataIndex].notes;
@@ -1312,8 +1420,8 @@ def render_dashboard_html(
                   if (ctx.datasetIndex === 3 && labMeta[ctx.dataIndex]) {{
                     const lg = labMeta[ctx.dataIndex];
                     const dayPts = DATA.points.filter(p => p.day === lg.day);
-                    const dayAvg = dayPts.length ? (dayPts.reduce((a, p) => a + p.y, 0) / dayPts.length).toFixed(2) + ' mmol/L' : 'N/A';
-                    return [`Lab: ${{lg.mmol.toFixed(2)}} mmol/L (${{lg.mg_dl}} mg/dL)`, `Same-day CGM avg: ${{dayAvg}}`];
+                    const dayAvg = dayPts.length ? (dayPts.reduce((a, p) => a + p.y, 0) / dayPts.length).toFixed(2) + ' mmol/L' : t('N/A');
+                    return [t('Lab: {{mmol}} mmol/L ({{mg}} mg/dL)', {{ mmol: lg.mmol.toFixed(2), mg: lg.mg_dl }}), t('Same-day CGM avg: {{x}}', {{ x: dayAvg }})];
                   }}
                   return '';
                 }}
@@ -1331,8 +1439,8 @@ def render_dashboard_html(
                 callback: (val) => {{
                   const d = new Date(xMin + val * 3600000);
                   return (xRangeHours && xRangeHours <= 24)
-                    ? d.toLocaleTimeString([], {{ hour: '2-digit', minute: '2-digit' }})
-                    : d.toLocaleString([], {{ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }});
+                    ? d.toLocaleTimeString(LOCALE, {{ hour: '2-digit', minute: '2-digit' }})
+                    : d.toLocaleString(LOCALE, {{ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }});
                 }}
               }},
               grid: {{ color: '#1e293b' }}
@@ -1382,9 +1490,9 @@ def render_dashboard_html(
           p75.push({{ x, y: quantile(arr, 0.75) }});
         }});
         overlayDatasets.push(
-          {{ label: '75th Percentile', data: p75, borderColor: 'transparent', pointRadius: 0, tension: 0.3, fill: false }},
-          {{ label: 'IQR (25th–75th)', data: p25, borderColor: 'transparent', backgroundColor: 'rgba(56, 189, 248, 0.2)', pointRadius: 0, tension: 0.3, fill: '-1' }},
-          {{ label: 'Median (50th)', data: p50, borderColor: '#38bdf8', borderWidth: 2.5, pointRadius: 0, tension: 0.3, fill: false }}
+          {{ label: t('75th Percentile'), data: p75, borderColor: 'transparent', pointRadius: 0, tension: 0.3, fill: false }},
+          {{ label: t('IQR (25th–75th)'), data: p25, borderColor: 'transparent', backgroundColor: 'rgba(56, 189, 248, 0.2)', pointRadius: 0, tension: 0.3, fill: '-1' }},
+          {{ label: t('Median (50th)'), data: p50, borderColor: '#38bdf8', borderWidth: 2.5, pointRadius: 0, tension: 0.3, fill: false }}
         );
       }}
       overlayDatasets.push(...dayDatasets);
@@ -1398,7 +1506,7 @@ def render_dashboard_html(
           responsive: true,
           plugins: {{ legend: {{ labels: {{ color: '#94a3b8' }} }} }},
           scales: {{
-            x: {{ type: 'linear', min: 0, max: 24, title: {{ display: true, text: 'Hour of Day', color: '#94a3b8' }}, ticks: {{ color: '#94a3b8' }}, grid: {{ color: '#334155' }} }},
+            x: {{ type: 'linear', min: 0, max: 24, title: {{ display: true, text: t('Hour of Day'), color: '#94a3b8' }}, ticks: {{ color: '#94a3b8' }}, grid: {{ color: '#334155' }} }},
             y: {{ min: 2, suggestedMax: 14, ticks: {{ color: '#94a3b8' }}, grid: {{ color: '#334155' }} }}
           }}
         }},
@@ -1425,7 +1533,7 @@ def render_dashboard_html(
         data: {{
           labels: hourLabels,
           datasets: [{{
-            label: 'Avg Glucose (mmol/L)',
+            label: t(currentUnit === 'mgdl' ? 'Avg Glucose (mg/dL)' : 'Avg Glucose (mmol/L)'),
             data: hourAvgs,
             backgroundColor: hourColors,
             borderRadius: 4,
@@ -1475,7 +1583,7 @@ def render_dashboard_html(
           patternsEl.innerHTML = '';
         }} else {{
           const formatHourSpans = (hours) => {{
-            if (!hours.length) return 'None';
+            if (!hours.length) return t('None');
             const spans = [];
             let start = hours[0];
             let end = hours[0];
@@ -1502,8 +1610,8 @@ def render_dashboard_html(
           }});
           patternsEl.style.display = 'flex';
           patternsEl.innerHTML =
-            `<span><strong style="color:var(--green)">Always in Target (3.9–10.0):</strong> ${{formatHourSpans(alwaysInTarget)}}</span>` +
-            `<span><strong style="color:#eab308">Always Above Target (&gt;10.0):</strong> ${{formatHourSpans(alwaysAboveTarget)}}</span>`;
+            `<span><strong style="color:var(--green)">${{t('Always in Target (3.9–10.0):')}}</strong> ${{formatHourSpans(alwaysInTarget)}}</span>` +
+            `<span><strong style="color:#eab308">${{t('Always Above Target (>10.0):')}}</strong> ${{formatHourSpans(alwaysAboveTarget)}}</span>`;
         }}
       }}
     }}
@@ -1609,31 +1717,31 @@ def render_dashboard_html(
     function formatAge(ms) {{
       if (ms < 0) {{
         const futureSec = Math.floor(Math.abs(ms) / 1000);
-        if (futureSec < 60) return 'in ' + futureSec + 's';
+        if (futureSec < 60) return t('in {{n}}s', {{ n: futureSec }});
         const futureMins = Math.floor(futureSec / 60);
-        return 'in ' + futureMins + 'm';
+        return t('in {{n}}m', {{ n: futureMins }});
       }}
       const totalSec = Math.floor(ms / 1000);
-      if (totalSec < 60) return totalSec + 's ago';
+      if (totalSec < 60) return t('{{n}}s ago', {{ n: totalSec }});
       const mins = Math.floor(totalSec / 60);
-      if (mins < 60) return mins + 'm ago';
+      if (mins < 60) return t('{{n}}m ago', {{ n: mins }});
       const hrs = Math.floor(mins / 60);
       const remMins = mins % 60;
-      return hrs + 'h ' + remMins + 'm ago';
+      return t('{{h}}h {{m}}m ago', {{ h: hrs, m: remMins }});
     }}
 
     function updateStatusBar() {{
       const now = new Date();
-      document.getElementById('status-now').textContent = now.toLocaleTimeString([], timeFmt);
-      document.getElementById('status-refresh').textContent = pageLoadedAt.toLocaleTimeString([], timeFmt);
+      document.getElementById('status-now').textContent = now.toLocaleTimeString(LOCALE, timeFmt);
+      document.getElementById('status-refresh').textContent = pageLoadedAt.toLocaleTimeString(LOCALE, timeFmt);
       const elapsedSec = Math.floor((now - pageLoadedAt) / 1000);
       const remainingSec = Math.max(0, REFRESH_INTERVAL_SEC - elapsedSec);
       document.getElementById('status-countdown').textContent = remainingSec;
       const latestEl = document.getElementById('status-latest');
       if (latestDataAt && !isNaN(latestDataAt)) {{
-        latestEl.textContent = latestDataAt.toLocaleTimeString([], timeFmt) + ' (' + formatAge(now - latestDataAt) + ')';
+        latestEl.textContent = latestDataAt.toLocaleTimeString(LOCALE, timeFmt) + ' (' + formatAge(now - latestDataAt) + ')';
       }} else {{
-        latestEl.textContent = 'No data';
+        latestEl.textContent = t('No data');
       }}
     }}
 
@@ -1641,7 +1749,10 @@ def render_dashboard_html(
     setInterval(updateStatusBar, 1000);
 
     const initialRange = loadRangeState();
+    setLang(LANG);
     applyRange(initialRange);
+    window._appReady = true;
+    document.getElementById('lang-select')?.addEventListener('change', (e) => setLang(e.target.value));
     var hba1cChart = null;
     var labGlucoseChart = null;
     function renderLabResults(currentGmi, currentCgmAvg) {{
@@ -1660,20 +1771,20 @@ def render_dashboard_html(
           const prev = labs[labs.length - 2];
           const dp = last.a1c_pct - prev.a1c_pct;
           const dm = Math.round(last.waarde - prev.waarde);
-          parts.push(`vs. prev lab: ${{dp >= 0 ? '+' : ''}}${{dp.toFixed(1)}}% (${{dm >= 0 ? '+' : ''}}${{dm}} mmol/mol)`);
+          parts.push(t('vs. prev lab: {{dp}}% ({{dm}} mmol/mol)', {{ dp: (dp >= 0 ? '+' : '') + dp.toFixed(1), dm: (dm >= 0 ? '+' : '') + dm }}));
         }}
         if (Number.isFinite(currentGmi) && currentGmi > 0) {{
           const dg = currentGmi - last.a1c_pct;
-          parts.push(`vs. Est. GMI (${{currentGmi.toFixed(1)}}%): ${{dg >= 0 ? '+' : ''}}${{dg.toFixed(1)}}%`);
+          parts.push(t('vs. Est. GMI ({{g}}%): {{d}}%', {{ g: currentGmi.toFixed(1), d: (dg >= 0 ? '+' : '') + dg.toFixed(1) }}));
         }}
-        hba1cDeltaEl.textContent = parts.join(' · ') || `Drawn on ${{last.datum}}`;
+        hba1cDeltaEl.textContent = parts.join(' · ') || t('Drawn on {{d}}', {{ d: last.datum }});
 
         const daysAgo = Math.max(0, Math.floor((Date.now() - new Date(last.datum + 'T00:00:00').getTime()) / 86400000));
-        daysEl.textContent = `Last lab: ${{daysAgo}} days ago`;
+        daysEl.textContent = t('Last lab: {{n}} days ago', {{ n: daysAgo }});
         daysEl.style.color = daysAgo > 90 ? '#eab308' : 'var(--green)';
       }} else {{
         hba1cEl.textContent = '--';
-        hba1cDeltaEl.textContent = 'No lab HbA1c data';
+        hba1cDeltaEl.textContent = t('No lab HbA1c data');
         daysEl.textContent = '--';
       }}
 
@@ -1684,10 +1795,10 @@ def render_dashboard_html(
         glucEl.textContent = `${{lastG.mmol.toFixed(2)}} mmol/L`;
         glucEl.style.color = lastG.mmol < 3.9 ? 'var(--red)' : lastG.mmol <= 8.6 ? 'var(--green)' : lastG.mmol <= 10.2 ? '#eab308' : '#f97316';
         const cgmStr = Number.isFinite(currentCgmAvg) && currentCgmAvg > 0 ? `${{currentCgmAvg.toFixed(2)}} mmol/L` : '--';
-        glucSubEl.textContent = `Drawn ${{lastG.day}} · Current CGM Avg: ${{cgmStr}}`;
+        glucSubEl.textContent = t('Drawn {{d}} · Current CGM Avg: {{x}}', {{ d: lastG.day, x: cgmStr }});
       }} else {{
         glucEl.textContent = '--';
-        glucSubEl.textContent = 'No lab glucose data';
+        glucSubEl.textContent = t('No lab glucose data');
       }}
 
       // HbA1c Trend Chart
@@ -1716,7 +1827,7 @@ def render_dashboard_html(
           data: {{
             labels: labs.map(l => l.datum),
             datasets: [{{
-              label: 'HbA1c (mmol/mol)',
+              label: t('HbA1c (mmol/mol)'),
               data: labs.map(l => l.waarde),
               borderColor: '#38bdf8',
               backgroundColor: 'rgba(56, 189, 248, 0.15)',
@@ -1777,7 +1888,7 @@ def render_dashboard_html(
           data: {{
             labels: glucs.map(g => g.day),
             datasets: [{{
-              label: 'Lab Glucose (mmol/L)',
+              label: t('Lab Glucose (mmol/L)'),
               data: glucs.map(g => g.mmol),
               borderColor: '#a855f7',
               backgroundColor: 'rgba(168, 85, 247, 0.15)',
@@ -1798,8 +1909,8 @@ def render_dashboard_html(
                     return `${{g.mmol.toFixed(2)}} mmol/L (${{g.mg_dl}} mg/dL)`;
                   }},
                   footer: () => [
-                    'Note: 8.6 / 10.2 mmol/L bands reflect avg-glucose cutoffs.',
-                    'Venous draws may be fasting (4.4–7.2) or post-meal (<10.0).'
+                    t('Note: 8.6 / 10.2 mmol/L bands reflect avg-glucose cutoffs.'),
+                    t('Venous draws may be fasting (4.4–7.2) or post-meal (<10.0).')
                   ]
                 }}
               }}
@@ -1817,16 +1928,16 @@ def render_dashboard_html(
       const tbody = document.getElementById('lab-comparison-body');
       if (tbody) {{
         if (!labs.length) {{
-          tbody.innerHTML = '<tr><td colspan="6" style="color:var(--muted);">No lab HbA1c records loaded.</td></tr>';
+          tbody.innerHTML = `<tr><td colspan="6" style="color:var(--muted);">${{t('No lab HbA1c records loaded.')}}</td></tr>`;
         }} else {{
           const glucByDay = new Map();
           glucs.forEach(g => glucByDay.set(g.day, g.mmol));
           tbody.innerHTML = labs.slice().reverse().map(l => {{
             const lg = glucByDay.has(l.datum) ? `${{glucByDay.get(l.datum).toFixed(2)}} mmol/L` : '--';
-            const p14 = l.prior_14d_gmi != null ? `${{l.prior_14d_gmi.toFixed(2)}}% (${{l.prior_14d_active_pct}}% active)` : `N/A (${{l.prior_14d_active_pct}}% active)`;
+            const p14 = l.prior_14d_gmi != null ? `${{l.prior_14d_gmi.toFixed(2)}}% (${{t('{{n}}% active', {{ n: l.prior_14d_active_pct }})}})` : t('N/A ({{n}}% active)', {{ n: l.prior_14d_active_pct }});
             const diverge = l.prior_14d_gmi != null && Math.abs(l.a1c_pct - l.prior_14d_gmi) >= 0.5;
             const note = diverge
-              ? '<span class="lab-badge" style="background:rgba(234,179,8,0.2);color:#eab308;" title="Lab A1C and 14d CGM GMI diverge — possible causes include red blood cell lifespan, iron deficiency, anemia, or acute glucose swings.">Divergence</span>'
+              ? '<span class="lab-badge" style="background:rgba(234,179,8,0.2);color:#eab308;" title="' + t('Lab A1C and 14d CGM GMI diverge — possible causes include red blood cell lifespan, iron deficiency, anemia, or acute glucose swings.') + '">' + t('Divergence') + '</span>'
               : '<span style="color:var(--muted);">--</span>';
             return `<tr>
               <td>${{l.datum}}</td>
@@ -1943,7 +2054,7 @@ def render_dashboard_html(
         const timeVal = nowCb.checked ? "now" : timeInput.value;
 
         statusEl.style.color = "var(--muted)";
-        statusEl.textContent = "Saving meal...";
+        statusEl.textContent = t("Saving meal...");
 
         try {{
           const resp = await fetch("/api/meals", {{
@@ -1953,19 +2064,19 @@ def render_dashboard_html(
           }});
           const data = await resp.json();
           if (!resp.ok) {{
-            throw new Error(data.error || "Failed to save meal");
+            throw new Error(data.error || t("Failed to save meal"));
           }}
           const gluc = data.closest_glucose_mmol !== null && data.closest_glucose_mmol !== undefined
             ? `${{data.closest_glucose_mmol}} mmol/L (Δ ${{data.closest_glucose_delta_minutes}} min)`
             : "n/a";
           statusEl.style.color = "#22c55e";
-          statusEl.textContent = `Saved! Closest glucose: ${{gluc}}`;
+          statusEl.textContent = t('Saved! Closest glucose: {{x}}', {{ x: gluc }});
           setTimeout(() => window.location.reload(), 700);
         }} catch (err) {{
           statusEl.style.color = "#ef4444";
           statusEl.textContent = window.location.protocol === "file:"
-            ? "Run 'python3 dashboard.py --serve' to save meals from the UI."
-            : (err.message || "Error saving meal");
+            ? t("Run 'python3 dashboard.py --serve' to save meals from the UI.")
+            : (err.message || t("Error saving meal"));
         }}
       }});
     }})();

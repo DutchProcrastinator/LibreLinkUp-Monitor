@@ -31,3 +31,8 @@ journalctl --user -u librelinkup-monitor.service -n 20
 - `TASKS.md` — Current focus and ordered roadmap
 - `DECISIONS.md` — Architecture decision log
 - `HANDOFF.md` — Session handoff state
+
+## Dashboard features
+- Language selector (English / Nederlands), remembered between refreshes.
+- Hover a meal dot to see baseline, peak and recovery time (back within 0.5 mmol/L of the pre-meal baseline for 30 min).
+- ←/→ pager to step through earlier periods of the selected range.
