@@ -6,6 +6,9 @@ Initial project bootstrap and Milestone 1: Interactive Dashboard / Daily & Weekl
 ## Immediate Next Steps
 1. *(Later)* Explore database / Grafana / Home Assistant integration (SQLite/InfluxDB).
 2. *(Later)* Expand custom meals (`meals.jsonl`) with more product information (calories, protein, fat, fiber, etc.) and a custom food list for quicker meal entry.
+3. Allow user to set a range between two dates and times (with a working calendar).
+4. Add a meal summary for the day (carbs, and later other stats like fat, calories).
+5. Research: use an external service to add meals from a phone during the day. What is a good free app with an API that supports this?
 
 ## Active Bugs / Blockers
 - None.
