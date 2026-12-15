@@ -1,14 +1,16 @@
 # HANDOFF.md
 
 ## Completed
-- Switched `glucoseChart` in `dashboard.py` from a category/index-based x-axis to a linear time axis using relative hours (`0` to `xSpanHours` from `xMin`) so gaps or uneven intervals do not stretch/shrink the curve.
-- Updated `postMealHighlightPlugin` and event markers (`mealPoints`, `notePoints`, `labPoints`) to plot at exact timestamps with a strict 2-hour post-meal window.
-- Changed post-meal highlight bars from orange to subtle sky blue (`rgba(56, 189, 248, 0.14)` fill).
-- Fixed duplicate `const rangeHours` declaration (`xRangeHours`) in `renderCharts`.
-- Verified `python3 -m unittest discover -s tests` (7 tests passing), `python3 dashboard.py`, and `node --check`.
+- Dashboard period pager (←/→) for the selected range; removed meal bars from the 24h overlay (`dashboard.py`).
+- Per-meal glucose recovery shown in meal-dot tooltips (baseline = median of 15 min pre-meal; recovered = within +0.5 mmol/L for 30 min; cap 4h/next meal), formatted as h:mm; placeholder value hidden on meal/note tooltips (`dashboard.py`).
+- EN/NL language selector, remembered in localStorage (`i18n.py`, `dashboard.py`).
+- Docs updated: `README.md`, `TASKS.md`, `DECISIONS.md`.
+- Added `CLAUDE.md` (`@AGENTS.md`).
 
 ## Current State
-- Clean working tree on `main` (`cff6842`), pushed to `origin`.
+- Clean working tree on `main` (`db682cf`), in sync with `origin`.
+- No known failing tests or bugs.
 
 ## Next Step
-- Continue Milestone 2: build the CLI summary script for daily/weekly stats (TIR, average glucose, estimated GMI, CV%, min/max) using `TASKS.md` and `dashboard.py` as reference.
+- Continue Milestone 2: CLI summary script for daily/weekly stats (TIR, average glucose, GMI, CV%, min/max).
+- Files: `TASKS.md`, `dashboard.py` (reuse its stats helpers).
