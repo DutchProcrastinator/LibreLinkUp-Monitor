@@ -4,9 +4,18 @@ Python CLI and dashboard toolkit for visualizing, summarizing, and exporting Fre
 
 ## Planned Features
 1. **Interactive Dashboard** — Daily & weekly glucose curves, target range bands, Time-in-Range (TIR), and 24-hour AGP-style overlays.
-2. **CLI Summaries** — Automated daily/weekly stats (TIR, average glucose, estimated HbA1c/GMI, glycemic variability CV%, min/max).
+2. **CLI Summaries** (`summary.py`, done) — Automated daily/weekly stats (TIR, average glucose, estimated HbA1c/GMI, glycemic variability CV%, min/max).
 3. **Exports** — Clean CSV/Excel and printable PDF summary reports.
 4. **Integrations (Later)** — SQLite / InfluxDB / Home Assistant / Grafana streaming.
+
+## CLI summary
+```
+python summary.py                    # last 7 days, one row per day + overall
+python summary.py --period week      # last 4 ISO weeks
+python summary.py --last 14 --json   # 14 periods as JSON
+python summary.py --all --input path/to/glucose.jsonl
+```
+Columns: readings, avg/min/max (mmol/L), TIR / low / high %, GMI %, CV %. Read-only; `--demo` uses sample data.
 
 ## Tech Stack
 - Python 3.11+

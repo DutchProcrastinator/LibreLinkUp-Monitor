@@ -4,15 +4,15 @@
 Initial project bootstrap and Milestone 1: Interactive Dashboard / Daily & Weekly Charts.
 
 ## Immediate Next Steps
-1. Build a CLI summary script for daily/weekly stats (TIR, average glucose, estimated HbA1c/GMI, glycemic variability CV%, min/max).
-2. Add export utilities to convert `glucose.jsonl` to clean CSV/Excel or printable PDF summary reports.
-3. *(Later)* Explore database / Grafana / Home Assistant integration (SQLite/InfluxDB).
-4. *(Later)* Expand custom meals (`meals.jsonl`) with more product information (calories, protein, fat, fiber, etc.) and a custom food list for quicker meal entry.
+1. Add export utilities to convert `glucose.jsonl` to clean CSV/Excel or printable PDF summary reports.
+2. *(Later)* Explore database / Grafana / Home Assistant integration (SQLite/InfluxDB).
+3. *(Later)* Expand custom meals (`meals.jsonl`) with more product information (calories, protein, fat, fiber, etc.) and a custom food list for quicker meal entry.
 
 ## Active Bugs / Blockers
 - None.
 
 ## Recently Completed
+- [2026-12-15] Added `summary.py` CLI (daily/weekly TIR, avg, min/max, GMI, CV%; table or `--json`) reusing `compute_stats`, with `tests/test_summary.py`. Also fixed dashboard forgetting the paged period on auto-refresh (sessionStorage).
 - [2026-12-15] Added per-meal glucose recovery (baseline = median of 15 min pre-meal; recovered = within +0.5 mmol/L for 30 min; cap 4h/next meal) shown only in meal-dot tooltips, plus EN/NL language selector (`i18n.py`, remembered in localStorage).
 - [2026-12-15] Removed post-meal bars from 24-hour overlay; added ←/→ pager to step through earlier periods of the selected range (24h/7d/…).
 - [2026-12-11] Added and enabled systemd user service + 1-minute timer (`systemd/librelinkup-monitor.{service,timer}`) to regenerate `dashboard.html` automatically.

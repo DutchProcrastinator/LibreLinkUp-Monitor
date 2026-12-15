@@ -11,3 +11,6 @@
 ## 2026-12-15 — Meal recovery definition and i18n
 - Recovery: baseline = median glucose in the 15 min before the meal; recovered = first reading after the post-meal peak that is ≤ baseline + 0.5 mmol/L and stays there for 30 min; window capped at 4h or the next meal. No published standard tolerance exists (sources use 2h/4h windows or return-to-baseline); 0.5 mmol/L is a project choice. Shown only in the meal-dot tooltip; the blue bar stays at a fixed 2h.
 - i18n: English strings are the keys; `i18n.py` holds the Dutch map, injected as JSON. Static text/attributes are translated by a DOM walker, dynamic strings via `t()`. Language is stored in localStorage (`llu_lang`).
+
+## 2026-12-15 — CLI summary
+- `summary.py` reuses `dashboard.compute_stats` so CLI and dashboard numbers match. Groups by local calendar day or ISO week; default shows the last 7 days / 4 weeks (`--last`, `--all`). Plain table by default, `--json` for scripting. Selected-period `pageOffset` in the dashboard is kept in sessionStorage so auto-refresh doesn't reset it.
