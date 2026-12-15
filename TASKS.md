@@ -13,6 +13,7 @@ Initial project bootstrap and Milestone 1: Interactive Dashboard / Daily & Weekl
 - None.
 
 ## Recently Completed
+- [2026-12-15] Removed post-meal bars from 24-hour overlay; added ←/→ pager to step through earlier periods of the selected range (24h/7d/…).
 - [2026-12-11] Added and enabled systemd user service + 1-minute timer (`systemd/librelinkup-monitor.{service,timer}`) to regenerate `dashboard.html` automatically.
 - [2026-12-11] Added `type: 5` (Meal) and `type: 6` (Note) JSONL schema support, updated deduplication keys, and rendered meal/note dots under the glucose curve in `dashboard.py` + `tests/test_dashboard.py`.
 - [2026-12-11] Built `dashboard.py` generating interactive `dashboard.html` with glucose curve, target range band (3.9–10.0 mmol/L), TIR, GMI, CV%, 24-hour overlay, and read-only `~/Documents` import + `.cache/` fallback.

@@ -454,6 +454,21 @@ def render_dashboard_html(
       gap: 8px;
       margin-bottom: 20px;
     }}
+    .pager {{
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: -8px 0 16px;
+      color: var(--muted, #94a3b8);
+      font-size: 0.875rem;
+    }}
+    .pager button {{
+      padding: 3px 10px;
+    }}
+    .pager button:disabled {{
+      opacity: 0.3;
+      cursor: default;
+    }}
     .custom-range {{
       display: inline-flex;
       align-items: center;
@@ -722,6 +737,12 @@ def render_dashboard_html(
       </div>
     </div>
 
+    <div class="pager" id="pager" style="display:none">
+      <button type="button" id="page-prev" title="Previous period" aria-label="Previous period">&#8592;</button>
+      <span id="page-label"></span>
+      <button type="button" id="page-next" title="Next period" aria-label="Next period">&#8594;</button>
+    </div>
+
     <div class="grid">
       <div class="card">
         <div class="kpi-label" title="Your most recent CGM glucose reading. Colors: Green 3.9–10.0 mmol/L | Yellow >10.0–13.9 mmol/L | Orange >13.9 mmol/L | Red <3.9 mmol/L.">Latest Glucose</div>
@@ -939,13 +960,44 @@ def render_dashboard_html(
       return val * (UNIT_HOURS[unit] || 24);
     }}
 
+    let pageOffset = 0;
+
     function filterPoints(range) {{
       if (range === 'all' || DATA.points.length === 0) return DATA.points;
       const hours = range === 'custom' ? getCustomHours() : RANGE_HOURS[range];
       if (!hours) return DATA.points;
       const lastTs = new Date(DATA.points[DATA.points.length - 1].t).getTime();
-      const cutoff = lastTs - hours * 3600 * 1000;
-      return DATA.points.filter(p => new Date(p.t).getTime() >= cutoff);
+      const end = lastTs - pageOffset * hours * 3600000;
+      const start = end - hours * 3600000;
+      return DATA.points.filter(p => {{
+        const t = new Date(p.t).getTime();
+        return t >= start && t <= end;
+      }});
+    }}
+
+    function updatePager(range) {{
+      const pager = document.getElementById('pager');
+      if (!pager) return;
+      const hours = range === 'custom' ? getCustomHours() : RANGE_HOURS[range];
+      if (range === 'all' || !hours || DATA.points.length === 0) {{
+        pageOffset = 0;
+        pager.style.display = 'none';
+        return;
+      }}
+      const firstTs = new Date(DATA.points[0].t).getTime();
+      const lastTs = new Date(DATA.points[DATA.points.length - 1].t).getTime();
+      const end = lastTs - pageOffset * hours * 3600000;
+      const start = end - hours * 3600000;
+      const hasOlder = firstTs < start;
+      pager.style.display = (hasOlder || pageOffset > 0) ? 'flex' : 'none';
+      document.getElementById('page-prev').disabled = !hasOlder;
+      document.getElementById('page-next').disabled = pageOffset === 0;
+      const fmt = hours <= 24
+        ? {{ month: 'short', day: 'numeric' }}
+        : {{ month: 'short', day: 'numeric', year: 'numeric' }};
+      document.getElementById('page-label').textContent = pageOffset === 0
+        ? 'Current period'
+        : `${{new Date(start).toLocaleDateString([], fmt)}} – ${{new Date(end).toLocaleDateString([], fmt)}}`;
     }}
 
     function updateKPIs(pts) {{
@@ -1085,13 +1137,15 @@ def render_dashboard_html(
 
     function renderCharts(range) {{
       updateUnitLabels();
+      updatePager(range);
       const pts = filterPoints(range);
       updateKPIs(pts);
 
       const minTs = pts.length ? new Date(pts[0].t).getTime() : 0;
       const maxTs = pts.length ? new Date(pts[pts.length - 1].t).getTime() : 0;
       const xRangeHours = range === 'custom' ? getCustomHours() : RANGE_HOURS[range];
-      const xMax = maxTs || Date.now();
+      const allLast = DATA.points.length ? new Date(DATA.points[DATA.points.length - 1].t).getTime() : 0;
+      const xMax = xRangeHours && allLast ? allLast - pageOffset * xRangeHours * 3600000 : (maxTs || Date.now());
       const xMin = xRangeHours ? xMax - xRangeHours * 3600000 : minTs;
       const xSpanHours = Math.max(0.1, (xMax - xMin) / 3600000);
       const toX = (tsMs) => (tsMs - xMin) / 3600000;
@@ -1348,7 +1402,7 @@ def render_dashboard_html(
             y: {{ min: 2, suggestedMax: 14, ticks: {{ color: '#94a3b8' }}, grid: {{ color: '#334155' }} }}
           }}
         }},
-        plugins: [targetBandPlugin, postMealHighlightPlugin]
+        plugins: [targetBandPlugin]
       }});
       const hourBuckets = Array.from({{ length: 24 }}, () => []);
       pts.forEach(p => {{
@@ -1513,8 +1567,18 @@ def render_dashboard_html(
           document.getElementById('custom-range-val')?.focus();
           return;
         }}
+        pageOffset = 0;
         applyRange(btn.dataset.range);
       }});
+    }});
+
+    document.getElementById('page-prev')?.addEventListener('click', () => {{
+      pageOffset += 1;
+      applyRange(document.querySelector('.controls button.active')?.dataset.range || '24h');
+    }});
+    document.getElementById('page-next')?.addEventListener('click', () => {{
+      pageOffset = Math.max(0, pageOffset - 1);
+      applyRange(document.querySelector('.controls button.active')?.dataset.range || '24h');
     }});
 
     document.getElementById('custom-range-val')?.addEventListener('keydown', (e) => {{
@@ -1525,12 +1589,14 @@ def render_dashboard_html(
 
     document.getElementById('custom-range-val')?.addEventListener('input', () => {{
       if (getCustomHours()) {{
+        pageOffset = 0;
         applyRange('custom');
       }}
     }});
 
     document.getElementById('custom-range-unit')?.addEventListener('change', () => {{
       if (getCustomHours()) {{
+        pageOffset = 0;
         applyRange('custom');
       }}
     }});
