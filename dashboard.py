@@ -1633,6 +1633,7 @@ def render_dashboard_html(
         const unit = document.getElementById('custom-range-unit')?.value || 'd';
         localStorage.setItem(STORAGE_KEYS.customVal, val);
         localStorage.setItem(STORAGE_KEYS.customUnit, unit);
+        sessionStorage.setItem('librelinkup_page_offset', String(pageOffset));
       }} catch (_) {{}}
     }}
 
@@ -1647,6 +1648,8 @@ def render_dashboard_html(
           document.getElementById('custom-range-unit').value = unit;
         }}
         const range = localStorage.getItem(STORAGE_KEYS.range) || '24h';
+        const savedOffset = parseInt(sessionStorage.getItem('librelinkup_page_offset') || '0', 10);
+        pageOffset = Number.isFinite(savedOffset) && savedOffset > 0 ? savedOffset : 0;
         if (range === 'custom' && !getCustomHours()) return '24h';
         return range;
       }} catch (_) {{
