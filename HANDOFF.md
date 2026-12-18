@@ -1,17 +1,13 @@
 # HANDOFF.md
 
 ## Completed
-- Fixed dashboard forgetting the paged period (←/→) on the 60s auto-refresh: offset kept in `sessionStorage` (`dashboard.py`).
-- Added `summary.py` (daily/weekly TIR, avg, min/max, GMI, CV%; table or `--json`) + `tests/test_summary.py`.
-- Added `export.py` (stdlib-only CSV of readings and meals/notes) + `tests/test_export.py`.
-- Decided: no Excel/PDF export (no new dependencies); CSV only.
-- Corrected license mention to GPL-3.0-or-later (`DECISIONS.md`, `README.md`).
-- Added 3 new tasks to `TASKS.md`; docs updated.
+- Dashboard auto-refresh no longer closes the meal form or resets UI: reload is JS-driven and paused while a dialog is open or a text field is focused; meal draft, AGP toggle, hidden legend series, scroll and disclaimer dismissal persist (`dashboard.py`).
+- Meal form now translated (moved its HTML before the i18n pass; added `paused` to `i18n.py`).
+- Verified in browser on demo data (`--demo --serve --port 8765`); 14 tests pass.
 
 ## Current State
-- Clean working tree on `main` (`a85ca92`), in sync with `origin`.
-- 14 tests pass (pytest not installed system-wide; use a throwaway venv).
-- Summary/export verified on demo data only, not on the real `glucose.jsonl`.
+- Clean working tree on `main`, in sync with `origin`.
+- pytest not installed system-wide; use a throwaway venv.
 
 ## Next Step
 - Pick one (ask user which first): daily meal summary (carbs per day), start/end date-time range picker with calendar, or research a free phone meal-logging app with an API.

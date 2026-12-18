@@ -32,6 +32,7 @@ NL: dict[str, str] = {
     "s)": "s)",
     "Last new data:": "Laatste nieuwe data:",
     "No data": "Geen data",
+    "paused": "gepauzeerd",
     "{n}s ago": "{n}s geleden",
     "{n}m ago": "{n}m geleden",
     "{h}h {m}m ago": "{h}u {m}m geleden",

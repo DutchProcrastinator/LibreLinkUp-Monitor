@@ -15,3 +15,7 @@
 ## 2026-12-15 — CLI summary
 - `summary.py` reuses `dashboard.compute_stats` so CLI and dashboard numbers match. Groups by local calendar day or ISO week; default shows the last 7 days / 4 weeks (`--last`, `--all`). Plain table by default, `--json` for scripting. Selected-period `pageOffset` in the dashboard is kept in sessionStorage so auto-refresh doesn't reset it.
 - CSV export is stdlib-only (`export.py`). Excel/PDF would add dependencies (openpyxl, reportlab), which breaks the zero-dependency design. Decision (2026-12-15): no Excel/PDF export; CSV only.
+
+## 2026-12-18 — Refresh without losing UI state
+- Replaced `<meta http-equiv="refresh">` (kept only inside `<noscript>`) with a JS countdown that calls `location.reload()` and is paused while a dialog is open or a text input is focused (status bar shows "paused").
+- State that must survive a reload: preferences in localStorage (`llu_agp`), per-tab view state in sessionStorage (`llu_meal_draft`, `llu_legend_hidden`, `llu_scroll_y`, disclaimer dismissal). Legend state is keyed by canvas id + dataset label, so it resets on unit/language switch.

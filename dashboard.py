@@ -396,7 +396,7 @@ def render_dashboard_html(
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="refresh" content="60" />
+  <noscript><meta http-equiv="refresh" content="60" /></noscript>
   <title>LibreLinkUp Monitor — Glucose Dashboard</title>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
   <style>
@@ -692,6 +692,36 @@ def render_dashboard_html(
       </div>
     </div>
   </div>
+  <div id="meal-modal" style="display:none; position:fixed; inset:0; background:rgba(2,6,23,0.72); z-index:1000; align-items:center; justify-content:center; padding:1rem;">
+    <div style="background:var(--card); border:1px solid var(--border); border-radius:12px; padding:1.25rem; width:100%; max-width:420px; box-shadow:0 20px 50px rgba(0,0,0,0.45);">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.9rem;">
+        <h2 style="margin:0; font-size:1.05rem;">Add Custom Meal</h2>
+        <button type="button" id="close-meal-modal" style="background:none; border:none; color:var(--muted); font-size:1.2rem; cursor:pointer;">&times;</button>
+      </div>
+      <form id="meal-form" style="display:flex; flex-direction:column; gap:0.75rem;">
+        <label style="display:flex; flex-direction:column; gap:0.3rem; font-size:0.85rem; color:var(--muted);">
+          Food
+          <input type="text" id="meal-food" required placeholder="e.g. Oatmeal with banana" style="padding:0.5rem 0.65rem; border-radius:8px; border:1px solid var(--border); background:var(--bg); color:var(--text); font-size:0.9rem;" />
+        </label>
+        <label style="display:flex; flex-direction:column; gap:0.3rem; font-size:0.85rem; color:var(--muted);">
+          Carbs (grams)
+          <input type="number" id="meal-carbs" required min="0" step="0.1" placeholder="e.g. 45" style="padding:0.5rem 0.65rem; border-radius:8px; border:1px solid var(--border); background:var(--bg); color:var(--text); font-size:0.9rem;" />
+        </label>
+        <div style="display:flex; flex-direction:column; gap:0.35rem; font-size:0.85rem; color:var(--muted);">
+          <label style="display:flex; align-items:center; gap:0.45rem; color:var(--text); cursor:pointer;">
+            <input type="checkbox" id="meal-now" checked />
+            Right now
+          </label>
+          <input type="datetime-local" id="meal-time" disabled style="padding:0.5rem 0.65rem; border-radius:8px; border:1px solid var(--border); background:var(--bg); color:var(--text); font-size:0.9rem;" />
+        </div>
+        <div id="meal-status" style="font-size:0.82rem; min-height:1.1rem; color:var(--muted);"></div>
+        <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:0.25rem;">
+          <button type="button" id="cancel-meal-modal" style="padding:0.45rem 0.9rem; border-radius:8px; border:1px solid var(--border); background:transparent; color:var(--muted); cursor:pointer;">Cancel</button>
+          <button type="submit" id="save-meal-btn" style="padding:0.45rem 0.95rem; border-radius:8px; border:none; background:var(--accent); color:#0f172a; font-weight:600; cursor:pointer;">Save Meal</button>
+        </div>
+      </form>
+    </div>
+  </div>
   <div class="container">
     <header>
       <h1>LibreLinkUp Monitor</h1>
@@ -884,7 +914,7 @@ def render_dashboard_html(
       const okBtn = document.getElementById('disclaimer-ok');
       if (!modal || !okBtn) return;
       try {{
-        if (localStorage.getItem(KEY) !== '1') {{
+        if (localStorage.getItem(KEY) !== '1' && sessionStorage.getItem(KEY) !== '1') {{
           modal.classList.add('open');
         }}
       }} catch (e) {{
@@ -894,6 +924,7 @@ def render_dashboard_html(
         if (dontShow && dontShow.checked) {{
           try {{ localStorage.setItem(KEY, '1'); }} catch (e) {{}}
         }}
+        try {{ sessionStorage.setItem(KEY, '1'); }} catch (e) {{}}
         modal.classList.remove('open');
       }});
     }})();
@@ -908,6 +939,27 @@ def render_dashboard_html(
       if (vars) out = out.replace(/\\{{(\\w+)\\}}/g, (m, k) => (k in vars ? vars[k] : m));
       return out;
     }}
+    // Keep series hidden via a chart legend hidden after re-render and reload (per tab).
+    (function () {{
+      if (!window.Chart) return;
+      const KEY = 'llu_legend_hidden';
+      const load = () => {{ try {{ return JSON.parse(sessionStorage.getItem(KEY) || '{{}}'); }} catch (e) {{ return {{}}; }} }};
+      Chart.register({{
+        id: 'persistLegend',
+        beforeInit(chart) {{
+          const hidden = load()[chart.canvas.id] || [];
+          chart.data.datasets.forEach(ds => {{ if (hidden.includes(ds.label)) ds.hidden = true; }});
+        }},
+      }});
+      const defaultClick = Chart.defaults.plugins.legend.onClick;
+      Chart.defaults.plugins.legend.onClick = function (e, item, legend) {{
+        defaultClick.call(this, e, item, legend);
+        const chart = legend.chart;
+        const store = load();
+        store[chart.canvas.id] = chart.data.datasets.filter((ds, i) => !chart.isDatasetVisible(i)).map(ds => ds.label);
+        try {{ sessionStorage.setItem(KEY, JSON.stringify(store)); }} catch (e) {{}}
+      }};
+    }})();
     const _origText = new WeakMap();
     const _origTitle = document.title;
     function translateStatic() {{
@@ -1737,13 +1789,29 @@ def render_dashboard_html(
       return t('{{h}}h {{m}}m ago', {{ h: hrs, m: remMins }});
     }}
 
+    // Auto-refresh is paused while a dialog is open or the user is typing in a field,
+    // so a reload never closes a form or throws away input.
+    function refreshPaused() {{
+      const mealModal = document.getElementById('meal-modal');
+      if (mealModal && mealModal.style.display !== 'none') return true;
+      if (document.getElementById('disclaimer-modal')?.classList.contains('open')) return true;
+      const el = document.activeElement;
+      if (el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !['checkbox', 'radio', 'button', 'submit'].includes(el.type)))) return true;
+      return false;
+    }}
+
     function updateStatusBar() {{
       const now = new Date();
       document.getElementById('status-now').textContent = now.toLocaleTimeString(LOCALE, timeFmt);
       document.getElementById('status-refresh').textContent = pageLoadedAt.toLocaleTimeString(LOCALE, timeFmt);
       const elapsedSec = Math.floor((now - pageLoadedAt) / 1000);
       const remainingSec = Math.max(0, REFRESH_INTERVAL_SEC - elapsedSec);
-      document.getElementById('status-countdown').textContent = remainingSec;
+      const paused = refreshPaused();
+      document.getElementById('status-countdown').textContent = paused && remainingSec === 0 ? t('paused') : remainingSec;
+      if (remainingSec === 0 && !paused && window._appReady && !window._reloading) {{
+        window._reloading = true;
+        window.location.reload();
+      }}
       const latestEl = document.getElementById('status-latest');
       if (latestDataAt && !isNaN(latestDataAt)) {{
         latestEl.textContent = latestDataAt.toLocaleTimeString(LOCALE, timeFmt) + ' (' + formatAge(now - latestDataAt) + ')';
@@ -1755,10 +1823,27 @@ def render_dashboard_html(
     updateStatusBar();
     setInterval(updateStatusBar, 1000);
 
+    // Remember the AGP checkbox (preference) and scroll position (per tab) across reloads.
+    (function () {{
+      const agp = document.getElementById('agp-toggle');
+      try {{ if (agp && localStorage.getItem('llu_agp') === '1') agp.checked = true; }} catch (e) {{}}
+      agp?.addEventListener('change', () => {{
+        try {{ localStorage.setItem('llu_agp', agp.checked ? '1' : '0'); }} catch (e) {{}}
+      }});
+      if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+      window.addEventListener('pagehide', () => {{
+        try {{ sessionStorage.setItem('llu_scroll_y', String(window.scrollY)); }} catch (e) {{}}
+      }});
+    }})();
+
     const initialRange = loadRangeState();
     setLang(LANG);
     applyRange(initialRange);
     window._appReady = true;
+    try {{
+      const y = parseInt(sessionStorage.getItem('llu_scroll_y') || '0', 10);
+      if (y > 0) requestAnimationFrame(() => window.scrollTo(0, y));
+    }} catch (e) {{}}
     document.getElementById('lang-select')?.addEventListener('change', (e) => setLang(e.target.value));
     var hba1cChart = null;
     var labGlucoseChart = null;
@@ -1981,36 +2066,6 @@ def render_dashboard_html(
       renderCharts(activeRange);
     }});
   </script>
-  <div id="meal-modal" style="display:none; position:fixed; inset:0; background:rgba(2,6,23,0.72); z-index:1000; align-items:center; justify-content:center; padding:1rem;">
-    <div style="background:var(--card); border:1px solid var(--border); border-radius:12px; padding:1.25rem; width:100%; max-width:420px; box-shadow:0 20px 50px rgba(0,0,0,0.45);">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.9rem;">
-        <h2 style="margin:0; font-size:1.05rem;">Add Custom Meal</h2>
-        <button type="button" id="close-meal-modal" style="background:none; border:none; color:var(--muted); font-size:1.2rem; cursor:pointer;">&times;</button>
-      </div>
-      <form id="meal-form" style="display:flex; flex-direction:column; gap:0.75rem;">
-        <label style="display:flex; flex-direction:column; gap:0.3rem; font-size:0.85rem; color:var(--muted);">
-          Food
-          <input type="text" id="meal-food" required placeholder="e.g. Oatmeal with banana" style="padding:0.5rem 0.65rem; border-radius:8px; border:1px solid var(--border); background:var(--bg); color:var(--text); font-size:0.9rem;" />
-        </label>
-        <label style="display:flex; flex-direction:column; gap:0.3rem; font-size:0.85rem; color:var(--muted);">
-          Carbs (grams)
-          <input type="number" id="meal-carbs" required min="0" step="0.1" placeholder="e.g. 45" style="padding:0.5rem 0.65rem; border-radius:8px; border:1px solid var(--border); background:var(--bg); color:var(--text); font-size:0.9rem;" />
-        </label>
-        <div style="display:flex; flex-direction:column; gap:0.35rem; font-size:0.85rem; color:var(--muted);">
-          <label style="display:flex; align-items:center; gap:0.45rem; color:var(--text); cursor:pointer;">
-            <input type="checkbox" id="meal-now" checked />
-            Right now
-          </label>
-          <input type="datetime-local" id="meal-time" disabled style="padding:0.5rem 0.65rem; border-radius:8px; border:1px solid var(--border); background:var(--bg); color:var(--text); font-size:0.9rem;" />
-        </div>
-        <div id="meal-status" style="font-size:0.82rem; min-height:1.1rem; color:var(--muted);"></div>
-        <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:0.25rem;">
-          <button type="button" id="cancel-meal-modal" style="padding:0.45rem 0.9rem; border-radius:8px; border:1px solid var(--border); background:transparent; color:var(--muted); cursor:pointer;">Cancel</button>
-          <button type="submit" id="save-meal-btn" style="padding:0.45rem 0.95rem; border-radius:8px; border:none; background:var(--accent); color:#0f172a; font-weight:600; cursor:pointer;">Save Meal</button>
-        </div>
-      </form>
-    </div>
-  </div>
   <script>
     (function () {{
       const modal = document.getElementById("meal-modal");
@@ -2039,6 +2094,32 @@ def render_dashboard_html(
       function closeModal() {{
         modal.style.display = "none";
       }}
+
+      // Keep an unsaved meal draft (and the open dialog) across a page reload.
+      const DRAFT_KEY = "llu_meal_draft";
+      let saved = false;
+      window.addEventListener("pagehide", () => {{
+        try {{
+          if (saved || modal.style.display === "none") {{ sessionStorage.removeItem(DRAFT_KEY); return; }}
+          sessionStorage.setItem(DRAFT_KEY, JSON.stringify({{
+            food: document.getElementById("meal-food").value,
+            carbs: document.getElementById("meal-carbs").value,
+            now: nowCb.checked,
+            time: timeInput.value,
+          }}));
+        }} catch (e) {{}}
+      }});
+      try {{
+        const draft = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || "null");
+        if (draft) {{
+          document.getElementById("meal-food").value = draft.food || "";
+          document.getElementById("meal-carbs").value = draft.carbs || "";
+          nowCb.checked = draft.now !== false;
+          timeInput.disabled = nowCb.checked;
+          timeInput.value = draft.time || localIsoMinute();
+          modal.style.display = "flex";
+        }}
+      }} catch (e) {{}}
 
       openBtn.addEventListener("click", openModal);
       closeBtn.addEventListener("click", closeModal);
@@ -2078,6 +2159,8 @@ def render_dashboard_html(
             : "n/a";
           statusEl.style.color = "#22c55e";
           statusEl.textContent = t('Saved! Closest glucose: {{x}}', {{ x: gluc }});
+          saved = true;
+          form.reset();
           setTimeout(() => window.location.reload(), 700);
         }} catch (err) {{
           statusEl.style.color = "#ef4444";
